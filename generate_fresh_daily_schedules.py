@@ -43,6 +43,10 @@ def real_poster(url: Any) -> Any:
     return u
 
 
+# Collectors that read a broadcaster's own schedule; they win over third-party sources.
+OWNER_SOURCES = ("shahid", "bein")
+
+
 def channel_type_hint(ch_name: str) -> str:
     """Weak type hint from the channel name, used when the source gives none."""
     low = ch_name.lower()
@@ -83,7 +87,7 @@ def load_existing_schedules() -> List[Dict[str, Any]]:
 
 def run_all_collectors() -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """
-    Runs all collectors: Rotana, OSN, ElCinema and Shahid.
+    Runs all collectors: Rotana, OSN, ElCinema, Shahid and beIN.
     Returns (all_fresh_items, collector_reports).
     """
     collector_reports = {}
@@ -202,6 +206,29 @@ def run_all_collectors() -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]
             "max_date": None,
         }
 
+    # 5. beIN entertainment EPG (bein.com)
+    print("\n" + "=" * 70)
+    print("STEP 5: RUNNING BEIN ENTERTAINMENT EPG COLLECTOR")
+    print("=" * 70)
+    try:
+        from collectors.bein.collector import run_collector as run_bein
+        bein_res = run_bein()
+        collector_reports["bein"] = {k: v for k, v in bein_res.items() if k not in ("data", "collector")}
+        collector_reports["bein"]["name"] = "beIN"
+        fresh_items.extend(bein_res.get("data", []))
+    except Exception as e:
+        print(f"❌ beIN collector exception: {e}")
+        collector_reports["bein"] = {
+            "name": "beIN",
+            "status": "COLLECTOR_FAILED",
+            "error": str(e),
+            "channels_attempted": 0,
+            "channels_succeeded": 0,
+            "broadcasts_count": 0,
+            "min_date": None,
+            "max_date": None,
+        }
+
     return fresh_items, collector_reports
 
 
@@ -273,12 +300,13 @@ def merge_and_upsert_schedules(
         if it.get("source") == "elcinema_live" and it.get("channelId") and it.get("date")
     )
 
-    # Channel-dates covered by Shahid, the broadcaster's own EPG (others yield to it)
-    shahid_channel_dates = set(
-        (it.get("channelId"), it.get("date"))
+    # Channel-dates covered by a broadcaster's own EPG (Shahid for MBC, bein.com for
+    # beIN). Other sources yield to it there, so their slots don't interleave.
+    owner_channel_dates = {
+        (it.get("channelId"), it.get("date")): it.get("source")
         for it in fresh_items
-        if it.get("source") == "shahid" and it.get("channelId") and it.get("date")
-    )
+        if it.get("source") in OWNER_SOURCES and it.get("channelId") and it.get("date")
+    }
 
     title_to_poster = {}
     title_to_overview = {}
@@ -351,8 +379,8 @@ def merge_and_upsert_schedules(
         # If this channel-date is covered by ElCinema, ignore conflicting web scrape
         if item.get("source") == "rotana" and (ch_id, item_date) in elcinema_channel_dates:
             continue
-        # Shahid is MBC's own EPG: other sources' slots would interleave with it
-        if item.get("source") != "shahid" and (ch_id, item_date) in shahid_channel_dates:
+        owner = owner_channel_dates.get((ch_id, item_date))
+        if owner and item.get("source") != owner:
             continue
 
         key = normalize_schedule_key(item)
