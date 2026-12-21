@@ -83,7 +83,7 @@ def load_existing_schedules() -> List[Dict[str, Any]]:
 
 def run_all_collectors() -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]]]:
     """
-    Runs all collectors: Rotana, OSN, and ElCinema.
+    Runs all collectors: Rotana, OSN, ElCinema and Shahid.
     Returns (all_fresh_items, collector_reports).
     """
     collector_reports = {}
@@ -179,6 +179,29 @@ def run_all_collectors() -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]
             "max_date": None,
         }
 
+    # 4. Shahid (MBC Group) official EPG
+    print("\n" + "=" * 70)
+    print("STEP 4: RUNNING SHAHID (MBC) EPG COLLECTOR")
+    print("=" * 70)
+    try:
+        from collectors.shahid.collector import run_collector as run_shahid
+        sh_res = run_shahid()
+        collector_reports["shahid"] = {k: v for k, v in sh_res.items() if k not in ("data", "collector")}
+        collector_reports["shahid"]["name"] = "Shahid"
+        fresh_items.extend(sh_res.get("data", []))
+    except Exception as e:
+        print(f"❌ Shahid collector exception: {e}")
+        collector_reports["shahid"] = {
+            "name": "Shahid",
+            "status": "COLLECTOR_FAILED",
+            "error": str(e),
+            "channels_attempted": 0,
+            "channels_succeeded": 0,
+            "broadcasts_count": 0,
+            "min_date": None,
+            "max_date": None,
+        }
+
     return fresh_items, collector_reports
 
 
@@ -248,6 +271,13 @@ def merge_and_upsert_schedules(
         (it.get("channelId"), it.get("date"))
         for it in fresh_items
         if it.get("source") == "elcinema_live" and it.get("channelId") and it.get("date")
+    )
+
+    # Channel-dates covered by Shahid, the broadcaster's own EPG (others yield to it)
+    shahid_channel_dates = set(
+        (it.get("channelId"), it.get("date"))
+        for it in fresh_items
+        if it.get("source") == "shahid" and it.get("channelId") and it.get("date")
     )
 
     title_to_poster = {}
@@ -320,6 +350,9 @@ def merge_and_upsert_schedules(
 
         # If this channel-date is covered by ElCinema, ignore conflicting web scrape
         if item.get("source") == "rotana" and (ch_id, item_date) in elcinema_channel_dates:
+            continue
+        # Shahid is MBC's own EPG: other sources' slots would interleave with it
+        if item.get("source") != "shahid" and (ch_id, item_date) in shahid_channel_dates:
             continue
 
         key = normalize_schedule_key(item)
