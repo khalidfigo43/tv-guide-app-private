@@ -1,9 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Local secrets: android/local.properties (git-ignored) or environment variables (CI).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secret(name: String): String = (localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
 
 android {
     namespace = "com.tvguide.app"
@@ -17,12 +26,33 @@ android {
         versionName = "1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "TMDB_API_KEY", "\"${secret("TMDB_API_KEY")}\"")
+    }
+
+    // Release signing. Provide RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD,
+    // RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD in local.properties or env.
+    // Without them the release build falls back to the debug key (local testing only).
+    val releaseStoreFile = secret("RELEASE_STORE_FILE")
+    val hasReleaseKey = releaseStoreFile.isNotEmpty() && rootProject.file(releaseStoreFile).exists()
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = secret("RELEASE_STORE_PASSWORD")
+                keyAlias = secret("RELEASE_KEY_ALIAS")
+                keyPassword = secret("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else {
+                logger.warn("WARNING: release keystore not configured; signing release with DEBUG key.")
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,16 +92,11 @@ dependencies {
     implementation(libs.coil.compose)
 
     // Networking & Serialization
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.kotlinx.serialization)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp.logging.interceptor)
 
-    // Supabase (Auth, RLS, Realtime)
-    implementation(platform(libs.supabase.bom))
-    implementation(libs.supabase.postgrest)
-    implementation(libs.supabase.auth)
-    implementation(libs.ktor.client.android)
+    // Background schedule refresh
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)

@@ -28,7 +28,8 @@ import java.util.concurrent.TimeUnit
  * Tier 6: Official Channel Logo (Guaranteed crisp fallback — never an empty card).
  */
 object PosterResolver {
-    private const val TMDB_API_KEY = "370c62b4ed6c4cc06e73e105868f4fd5"
+    // Injected at build time from local.properties / env (TMDB_API_KEY). Empty = TMDB tier skipped.
+    private val TMDB_API_KEY: String = com.tvguide.app.BuildConfig.TMDB_API_KEY
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -113,6 +114,7 @@ object PosterResolver {
     }
 
     private fun searchTmdb(title: String, language: String): String? {
+        if (TMDB_API_KEY.isBlank()) return null
         return try {
             val q = URLEncoder.encode(title, "UTF-8")
             val url = "https://api.themoviedb.org/3/search/multi?api_key=$TMDB_API_KEY&query=$q&language=$language"

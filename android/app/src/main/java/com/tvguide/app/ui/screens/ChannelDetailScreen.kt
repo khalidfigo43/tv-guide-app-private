@@ -397,7 +397,7 @@ fun ChannelDetailScreen(
 
                 items(dateItems, key = { it.broadcastId }) { item ->
                     val status = calculateAiringStatus(item.date, item.startTime, item.endTime)
-                    val isReminderSet = ReminderManager.isReminderSet(context, item.broadcastId)
+                    val isReminderSet = ReminderManager.isReminderSet(context, item)
 
                     when (status) {
                         AiringStatus.LIVE -> {
@@ -619,8 +619,8 @@ fun ChannelDetailScreen(
                                     // Reminder Button
                                     IconButton(
                                         onClick = {
-                                            if (ReminderManager.isReminderSet(context, item.broadcastId)) {
-                                                ReminderManager.cancelReminder(context, item.broadcastId, item.title)
+                                            if (ReminderManager.isReminderSet(context, item)) {
+                                                ReminderManager.cancelReminder(context, item, item.title)
                                                 refreshTrigger++
                                             } else {
                                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -673,10 +673,9 @@ fun ChannelDetailScreen(
                 onConfirm = { options ->
                     ReminderManager.setReminder(
                         context = context,
-                        broadcastId = airing.broadcastId,
+                        airing = airing,
                         title = airing.title,
                         channelName = channel.displayName,
-                        startTime = airing.startTime,
                         options = options
                     )
                     refreshTrigger++

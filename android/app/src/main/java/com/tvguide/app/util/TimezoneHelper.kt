@@ -7,7 +7,8 @@ data class AppCountryTimezone(
     val id: String,
     val countryNameAr: String,
     val flag: String,
-    val defaultOffsetHoursFromKsa: Int,
+    /** IANA zone used for this choice; null = follow the device time zone. */
+    val zoneId: String?,
     val isAuto: Boolean = false
 )
 
@@ -18,101 +19,81 @@ object TimezoneHelper {
             id = "AUTO",
             countryNameAr = "تحديد تلقائي (حسب موقع وتوقيت هاتفك)",
             flag = "📍",
-            defaultOffsetHoursFromKsa = 0,
+            zoneId = null,
             isAuto = true
         ),
         AppCountryTimezone(
             id = "EG",
             countryNameAr = "مصر (توقيت القاهرة)",
             flag = "🇪🇬",
-            defaultOffsetHoursFromKsa = getEgyptOffsetFromKsa()
+            zoneId = "Africa/Cairo"
         ),
         AppCountryTimezone(
             id = "SA",
             countryNameAr = "المملكة العربية السعودية (توقيت مكة)",
             flag = "🇸🇦",
-            defaultOffsetHoursFromKsa = 0
+            zoneId = "Asia/Riyadh"
         ),
         AppCountryTimezone(
             id = "AE",
             countryNameAr = "الإمارات العربية المتحدة (توقيت دبي)",
             flag = "🇦🇪",
-            defaultOffsetHoursFromKsa = 1
+            zoneId = "Asia/Dubai"
         ),
         AppCountryTimezone(
             id = "KW_QA_BH",
             countryNameAr = "الكويت، قطر، البحرين (توقيت الخليج)",
             flag = "🇰🇼 🇶🇦 🇧🇭",
-            defaultOffsetHoursFromKsa = 0
+            zoneId = "Asia/Riyadh"
         ),
         AppCountryTimezone(
             id = "IQ",
             countryNameAr = "العراق (توقيت بغداد)",
             flag = "🇮🇶",
-            defaultOffsetHoursFromKsa = 0
+            zoneId = "Asia/Baghdad"
         ),
         AppCountryTimezone(
             id = "LEVANT",
             countryNameAr = "الأردن، فلسطين، لبنان، سوريا",
             flag = "🇯🇴 🇵🇸 🇱🇧 🇸🇾",
-            defaultOffsetHoursFromKsa = 0
+            zoneId = "Asia/Amman"
         ),
         AppCountryTimezone(
             id = "SD_LY",
             countryNameAr = "السودان وليبيا (توقيت طرابلس والخرطوم)",
             flag = "🇸🇩 🇱🇾",
-            defaultOffsetHoursFromKsa = -1
+            zoneId = "Africa/Tripoli"
         ),
         AppCountryTimezone(
             id = "DZ_TN",
             countryNameAr = "الجزائر وتونس",
             flag = "🇩🇿 🇹🇳",
-            defaultOffsetHoursFromKsa = -2
+            zoneId = "Africa/Algiers"
         ),
         AppCountryTimezone(
             id = "MA",
             countryNameAr = "المملكة المغربية (توقيت الرباط)",
             flag = "🇲🇦",
-            defaultOffsetHoursFromKsa = -2
+            zoneId = "Africa/Casablanca"
         ),
         AppCountryTimezone(
             id = "GMT",
             countryNameAr = "توقيت غرينتش العالمي (UTC)",
             flag = "🌍",
-            defaultOffsetHoursFromKsa = -3
+            zoneId = "UTC"
         )
     )
 
-    fun getDeviceOffsetFromKsa(): Int {
-        return try {
-            val tz = TimeZone.getDefault()
-            val now = System.currentTimeMillis()
-            val deviceOffsetMs = tz.getOffset(now)
-            val ksaOffsetMs = 3 * 3600 * 1000 // Base schedules are UTC+3 (KSA)
-            ((deviceOffsetMs - ksaOffsetMs) / (3600 * 1000))
-        } catch (e: Exception) {
-            0
-        }
-    }
+    /** Schedule data is published in Cairo local time (DST-aware). */
+    val BASE_TZ: TimeZone = TimeZone.getTimeZone("Africa/Cairo")
 
-    private fun getEgyptOffsetFromKsa(): Int {
-        return try {
-            val tz = TimeZone.getTimeZone("Africa/Cairo")
-            val now = System.currentTimeMillis()
-            val cairoOffsetMs = tz.getOffset(now)
-            val ksaOffsetMs = 3 * 3600 * 1000
-            ((cairoOffsetMs - ksaOffsetMs) / (3600 * 1000))
-        } catch (e: Exception) {
-            0
-        }
-    }
+    /** Whole-hour difference between [zone] and Cairo at [atMillis]. */
+    fun offsetFromBaseHours(zone: TimeZone, atMillis: Long = System.currentTimeMillis()): Int =
+        (zone.getOffset(atMillis) - BASE_TZ.getOffset(atMillis)) / (3600 * 1000)
 
     fun getEffectiveOffset(selected: AppCountryTimezone): Int {
-        return if (selected.isAuto) {
-            getDeviceOffsetFromKsa()
-        } else {
-            selected.defaultOffsetHoursFromKsa
-        }
+        val zone = selected.zoneId?.let { TimeZone.getTimeZone(it) } ?: TimeZone.getDefault()
+        return offsetFromBaseHours(zone)
     }
 
     fun detectDefaultCountry(): AppCountryTimezone {

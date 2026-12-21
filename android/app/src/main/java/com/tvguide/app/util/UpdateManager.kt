@@ -24,7 +24,9 @@ data class AppUpdateInfo(
     @SerialName("apk_url") val apkUrl: String = "",
     @SerialName("release_notes") val releaseNotes: String = "",
     @SerialName("is_force_update") val isForceUpdate: Boolean = false,
-    @SerialName("publish_date") val publishDate: String = ""
+    @SerialName("publish_date") val publishDate: String = "",
+    /** Hex SHA-256 of the APK. When present the download is verified before install. */
+    @SerialName("sha256") val sha256: String = ""
 )
 
 object UpdateManager {
@@ -49,7 +51,7 @@ object UpdateManager {
                 if (!response.isSuccessful) return@withContext null
                 val bodyStr = response.body?.string() ?: return@withContext null
                 val info = json.decodeFromString<AppUpdateInfo>(bodyStr)
-                if (info.versionCode > currentVersionCode && info.apkUrl.isNotBlank()) {
+                if (info.versionCode > currentVersionCode && info.apkUrl.startsWith("https://")) {
                     return@withContext info
                 }
             }
@@ -63,6 +65,7 @@ object UpdateManager {
         context: Context,
         apkUrl: String,
         versionName: String,
+        expectedSha256: String = "",
         onProgress: (Float) -> Unit,
         onComplete: () -> Unit,
         onError: (String) -> Unit
@@ -86,6 +89,7 @@ object UpdateManager {
                 val destDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
                 val apkFile = File(destDir, "TVGuide-v$versionName.apk")
 
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
                 val input = body.byteStream()
                 val output = FileOutputStream(apkFile)
                 val buffer = ByteArray(8 * 1024)
@@ -94,6 +98,7 @@ object UpdateManager {
 
                 while (input.read(buffer).also { bytesRead = it } != -1) {
                     output.write(buffer, 0, bytesRead)
+                    digest.update(buffer, 0, bytesRead)
                     totalRead += bytesRead
                     if (totalLength > 0) {
                         val progress = totalRead.toFloat() / totalLength.toFloat()
@@ -106,6 +111,17 @@ object UpdateManager {
                 output.flush()
                 output.close()
                 input.close()
+
+                if (expectedSha256.isNotBlank()) {
+                    val actual = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actual.equals(expectedSha256.trim(), ignoreCase = true)) {
+                        apkFile.delete()
+                        withContext(Dispatchers.Main) {
+                            onError("فشل التحقق من سلامة ملف التحديث. لم يتم التثبيت.")
+                        }
+                        return@withContext
+                    }
+                }
 
                 withContext(Dispatchers.Main) {
                     onComplete()

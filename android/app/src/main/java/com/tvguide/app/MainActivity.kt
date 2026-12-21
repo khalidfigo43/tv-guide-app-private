@@ -31,6 +31,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.tvguide.app.util.ScheduleSyncWorker.enqueue(applicationContext)
+        com.tvguide.app.util.ReminderManager.rescheduleAll(applicationContext)
         enableEdgeToEdge()
 
         // 1. Initialize Google AdMob
@@ -166,6 +168,7 @@ class MainActivity : ComponentActivity() {
                                         context = context,
                                         apkUrl = updateInfo.apkUrl,
                                         versionName = updateInfo.versionName,
+                                        expectedSha256 = updateInfo.sha256,
                                         onProgress = { p -> downloadProgress = p },
                                         onComplete = {
                                             isDownloadingUpdate = false

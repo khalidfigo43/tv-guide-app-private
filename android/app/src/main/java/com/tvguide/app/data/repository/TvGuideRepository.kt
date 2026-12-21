@@ -3,7 +3,6 @@ package com.tvguide.app.data.repository
 import android.content.Context
 import com.tvguide.app.data.classifier.CanonicalContentType
 import com.tvguide.app.data.classifier.ContentClassifier
-import com.tvguide.app.data.api.TvGuideApi
 import com.tvguide.app.data.db.TvGuideDatabase
 import com.tvguide.app.data.models.*
 import com.tvguide.app.util.ArabicSearchHelper
@@ -91,7 +90,6 @@ data class IndexedChannel(
 
 class TvGuideRepository(
     private val context: Context? = null,
-    private val api: TvGuideApi? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
     val database: TvGuideDatabase? = context?.let { TvGuideDatabase(it) }
@@ -240,7 +238,7 @@ class TvGuideRepository(
             val dParts = dateStr.split("-").map { it.toInt() }
             val tParts = timeStr.split(":").map { it.toInt() }
             if (dParts.size == 3 && tParts.size >= 2) {
-                val cal = Calendar.getInstance()
+                val cal = Calendar.getInstance(TimezoneHelper.BASE_TZ)
                 cal.set(dParts[0], dParts[1] - 1, dParts[2], tParts[0], tParts[1], 0)
                 cal.set(Calendar.MILLISECOND, 0)
                 if (allowNextDay) {
@@ -355,11 +353,11 @@ class TvGuideRepository(
         val db = database ?: return@withContext Result.success(emptyList())
 
         try {
-            val cal = Calendar.getInstance()
+            val cal = Calendar.getInstance(TimezoneHelper.BASE_TZ)
             val nowMillis = cal.timeInMillis
-            val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimezoneHelper.BASE_TZ }
             val todayDateStr = sdfDate.format(cal.time)
-            val sdfTime = SimpleDateFormat("HH:mm", Locale.getDefault())
+            val sdfTime = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = TimezoneHelper.BASE_TZ }
             val nowTimeStr = sdfTime.format(cal.time)
 
             cal.add(Calendar.DAY_OF_MONTH, -1)
@@ -440,10 +438,10 @@ class TvGuideRepository(
         val db = database ?: return@withContext Result.success(emptyList())
 
         try {
-            val cal = Calendar.getInstance()
-            val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+            val cal = Calendar.getInstance(TimezoneHelper.BASE_TZ)
+            val sdfDate = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimezoneHelper.BASE_TZ }
             val todayDateStr = sdfDate.format(cal.time)
-            val sdfTime = SimpleDateFormat("HH:mm", Locale.getDefault())
+            val sdfTime = SimpleDateFormat("HH:mm", Locale.US).apply { timeZone = TimezoneHelper.BASE_TZ }
             val nowTimeStr = sdfTime.format(cal.time)
 
             cal.add(Calendar.DAY_OF_MONTH, 1)

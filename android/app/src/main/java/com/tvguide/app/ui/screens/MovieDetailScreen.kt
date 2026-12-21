@@ -356,8 +356,8 @@ fun MovieDetailScreen(
                                     movieTitle = content.titleAr,
                                     refreshKey = refreshTrigger,
                                     onRemindClick = {
-                                        if (ReminderManager.isReminderSet(context, airing.broadcastId)) {
-                                            ReminderManager.cancelReminder(context, airing.broadcastId, content.titleAr)
+                                        if (ReminderManager.isReminderSet(context, airing)) {
+                                            ReminderManager.cancelReminder(context, airing, content.titleAr)
                                             refreshTrigger++
                                         } else {
                                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -413,10 +413,9 @@ fun MovieDetailScreen(
                 onConfirm = { options ->
                     ReminderManager.setReminder(
                         context = context,
-                        broadcastId = airing.broadcastId,
+                        airing = airing,
                         title = content.titleAr,
                         channelName = airing.channelName,
-                        startTime = airing.startTime,
                         options = options
                     )
                     refreshTrigger++
@@ -559,7 +558,7 @@ fun AiringCardItemWithPermission(
 ) {
     val context = LocalContext.current
     var isReminderSet by remember(airing.broadcastId, refreshKey) {
-        mutableStateOf(ReminderManager.isReminderSet(context, airing.broadcastId))
+        mutableStateOf(ReminderManager.isReminderSet(context, airing))
     }
 
     Card(
