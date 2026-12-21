@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
 
+from collectors.timeutil import epoch_ms_to_cairo
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -140,12 +141,12 @@ class OSNCollector:
             curr_max_ts = max(it.get("endTime") or it.get("startTime") or 0 for it in listings)
             if curr_max_ts <= last_max_ts:
                 # Furthest date reached
-                furthest_dt = datetime.utcfromtimestamp(last_max_ts / 1000) + timedelta(hours=3)
+                furthest_dt = epoch_ms_to_cairo(last_max_ts)
                 print(f"✓ Discovered OSN maximum future boundary: {furthest_dt.strftime('%Y-%m-%d %H:%M')}")
                 return furthest_dt
 
             last_max_ts = curr_max_ts
-            furthest_dt = datetime.utcfromtimestamp(curr_max_ts / 1000) + timedelta(hours=3)
+            furthest_dt = epoch_ms_to_cairo(curr_max_ts)
             current_days += step_days
 
         return furthest_dt
@@ -255,9 +256,9 @@ class OSNCollector:
                 if not st_ms or not et_ms:
                     continue
 
-                # Convert to Cairo local time (UTC+3)
-                st_dt = datetime.utcfromtimestamp(st_ms / 1000) + timedelta(hours=3)
-                et_dt = datetime.utcfromtimestamp(et_ms / 1000) + timedelta(hours=3)
+                # Convert to Cairo local time (UTC+2 in winter, UTC+3 in summer)
+                st_dt = epoch_ms_to_cairo(st_ms)
+                et_dt = epoch_ms_to_cairo(et_ms)
 
                 date_str = st_dt.strftime("%Y-%m-%d")
                 start_time = st_dt.strftime("%H:%M")

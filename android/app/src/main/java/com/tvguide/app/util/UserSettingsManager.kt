@@ -15,6 +15,8 @@ class UserSettingsManager(context: Context) {
         private const val KEY_CATEGORY_ORDER = "key_category_order"
         private const val KEY_FAVORITE_CHANNELS = "key_favorite_channels"
         private const val KEY_HIDDEN_CHANNELS = "key_hidden_channels"
+        private const val KEY_TIMEZONE_ID = "key_timezone_id"
+        private const val KEY_SHOW_PAID = "key_show_paid_channels"
 
         val DEFAULT_CATEGORY_ORDER = listOf("movie", "series", "cartoon", "other")
     }
@@ -150,5 +152,25 @@ class UserSettingsManager(context: Context) {
     fun unhideAllChannels() {
         setHiddenChannels(emptySet())
     }
-}
 
+    // ---------------------------------------------------------------------------------------------
+    // 4. TIME ZONE & PAID CHANNELS (persisted across launches)
+    // ---------------------------------------------------------------------------------------------
+
+    /** Saved country/time zone choice, or the auto-detected default on first launch. */
+    fun getTimezone(): AppCountryTimezone {
+        val id = prefs.getString(KEY_TIMEZONE_ID, null)
+        return TimezoneHelper.supportedCountries.firstOrNull { it.id == id }
+            ?: TimezoneHelper.detectDefaultCountry()
+    }
+
+    fun setTimezone(timezone: AppCountryTimezone) {
+        prefs.edit().putString(KEY_TIMEZONE_ID, timezone.id).apply()
+    }
+
+    fun getShowPaidChannels(): Boolean = prefs.getBoolean(KEY_SHOW_PAID, false)
+
+    fun setShowPaidChannels(show: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_PAID, show).apply()
+    }
+}

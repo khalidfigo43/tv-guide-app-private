@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.Coil
 import coil.ImageLoader
@@ -31,6 +32,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.tvguide.app.util.ScheduleSyncWorker.enqueue(applicationContext)
+        com.tvguide.app.util.ReminderManager.rescheduleAll(applicationContext)
         enableEdgeToEdge()
 
         // 1. Initialize Google AdMob
@@ -64,6 +67,18 @@ class MainActivity : ComponentActivity() {
                     val scope = rememberCoroutineScope()
                     val viewModel: TvGuideViewModel = viewModel()
                     val uiState by viewModel.uiState.collectAsState()
+
+                    // Keep "now" / "next" current while the app is visible: refresh on
+                    // return to the app and then at every minute boundary.
+                    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                    LaunchedEffect(lifecycleOwner) {
+                        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                            while (true) {
+                                viewModel.refreshLiveLists()
+                                kotlinx.coroutines.delay(60_000L - (System.currentTimeMillis() % 60_000L))
+                            }
+                        }
+                    }
 
                     // Onboarding State
                     var showOnboarding by remember {
@@ -166,6 +181,7 @@ class MainActivity : ComponentActivity() {
                                         context = context,
                                         apkUrl = updateInfo.apkUrl,
                                         versionName = updateInfo.versionName,
+                                        expectedSha256 = updateInfo.sha256,
                                         onProgress = { p -> downloadProgress = p },
                                         onComplete = {
                                             isDownloadingUpdate = false

@@ -14,6 +14,8 @@ import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.tvguide.app.MainActivity
+import com.tvguide.app.data.models.Airing
+import org.json.JSONObject
 import java.util.*
 
 class ReminderReceiver : BroadcastReceiver() {
@@ -72,142 +74,170 @@ data class ReminderTimingOptions(
     val remindAtShowTime: Boolean = true
 )
 
+/**
+ * Reminders are keyed by a stable identity (channelId + raw start datetime), not by
+ * broadcastId, because broadcastId is list-index based and shifts after every sync.
+ * Each reminder is persisted so it can be re-armed after reboot / app update.
+ */
 object ReminderManager {
     private const val PREFS_NAME = "tv_guide_reminders_prefs"
+    private const val KEY_PREFIX = "remv2_"
+
+    private val OFFSETS = listOf(
+        1 to 60 * 60 * 1000L,
+        2 to 10 * 60 * 1000L,
+        3 to 0L
+    )
+
+    fun keyFor(airing: Airing): String = "${airing.channelId}_${airing.startDatetime}"
 
     fun hasNotificationPermission(context: Context): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        } else true
     }
 
-    fun isReminderSet(context: Context, broadcastId: Long): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getBoolean("rem_$broadcastId", false)
+    fun canScheduleExact(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return am.canScheduleExactAlarms()
     }
 
-    fun cancelReminder(context: Context, broadcastId: Long, title: String) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    fun isReminderSet(context: Context, airing: Airing): Boolean =
+        prefs(context).contains(KEY_PREFIX + keyFor(airing))
 
-        // Cancel all 3 sub-alarms
-        listOf(1, 2, 3).forEach { offsetType ->
-            val code = (broadcastId.toInt() * 10) + offsetType
-            val intent = Intent(context, ReminderReceiver::class.java)
-            val pi = PendingIntent.getBroadcast(
-                context,
-                code,
-                intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            alarmManager.cancel(pi)
-        }
+    /** Parses "yyyy-MM-ddTHH:mm:ss" in base (Cairo) time into epoch millis. */
+    internal fun parseBaseDatetime(startDatetime: String): Long? =
+        TimezoneHelper.baseDatetimeToMillis(startDatetime)
 
-        prefs.edit().putBoolean("rem_$broadcastId", false).apply()
+    /** Stable, collision-resistant PendingIntent request code per (reminder, offset). */
+    internal fun requestCode(key: String, offsetType: Int): Int = (key.hashCode() * 31) + offsetType
+
+    fun cancelReminder(context: Context, airing: Airing, title: String) {
+        cancelByKey(context, keyFor(airing))
         Toast.makeText(context, "تم إلغاء التذكير لـ $title", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun cancelByKey(context: Context, key: String) {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        OFFSETS.forEach { (type, _) ->
+            val pi = PendingIntent.getBroadcast(
+                context, requestCode(key, type), Intent(context, ReminderReceiver::class.java),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pi != null) {
+                alarmManager.cancel(pi)
+                pi.cancel()
+            }
+        }
+        prefs(context).edit().remove(KEY_PREFIX + key).apply()
     }
 
     fun setReminder(
         context: Context,
-        broadcastId: Long,
+        airing: Airing,
         title: String,
         channelName: String,
-        startTime: String,
         options: ReminderTimingOptions = ReminderTimingOptions()
     ): Boolean {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-
-        try {
-            val cal = Calendar.getInstance()
-            val parts = startTime.split(":")
-            if (parts.size >= 2) {
-                val h = parts[0].toIntOrNull() ?: 12
-                val m = parts[1].toIntOrNull() ?: 0
-                cal.set(Calendar.HOUR_OF_DAY, h)
-                cal.set(Calendar.MINUTE, m)
-                cal.set(Calendar.SECOND, 0)
-
-                // If show time has passed today, schedule for tomorrow
-                if (cal.timeInMillis < System.currentTimeMillis()) {
-                    cal.add(Calendar.DAY_OF_YEAR, 1)
-                }
-
-                val showTimeMillis = cal.timeInMillis
-                val now = System.currentTimeMillis()
-
-                // 1. Alert 1 Hour Before
-                if (options.remind1HourBefore) {
-                    val alert1Hr = showTimeMillis - (60 * 60 * 1000)
-                    if (alert1Hr > now) {
-                        val code = (broadcastId.toInt() * 10) + 1
-                        val intent = Intent(context, ReminderReceiver::class.java).apply {
-                            putExtra("EXTRA_TITLE", title)
-                            putExtra("EXTRA_CHANNEL", channelName)
-                            putExtra("EXTRA_TIME", startTime)
-                            putExtra("EXTRA_MSG", "⏰ تذكير: يبدأ بعد ساعة عرض \"$title\" على قناة $channelName")
-                            putExtra("EXTRA_CODE", code)
-                        }
-                        val pi = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                        scheduleAlarm(alarmManager, alert1Hr, pi)
-                    }
-                }
-
-                // 2. Alert 10 Minutes Before
-                if (options.remind10MinBefore) {
-                    val alert10Min = showTimeMillis - (10 * 60 * 1000)
-                    if (alert10Min > now) {
-                        val code = (broadcastId.toInt() * 10) + 2
-                        val intent = Intent(context, ReminderReceiver::class.java).apply {
-                            putExtra("EXTRA_TITLE", title)
-                            putExtra("EXTRA_CHANNEL", channelName)
-                            putExtra("EXTRA_TIME", startTime)
-                            putExtra("EXTRA_MSG", "⏳ اقترب الموعد: يبدأ بعد 10 دقائق عرض \"$title\" على قناة $channelName")
-                            putExtra("EXTRA_CODE", code)
-                        }
-                        val pi = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                        scheduleAlarm(alarmManager, alert10Min, pi)
-                    }
-                }
-
-                // 3. Alert At Showtime
-                if (options.remindAtShowTime) {
-                    val code = (broadcastId.toInt() * 10) + 3
-                    val intent = Intent(context, ReminderReceiver::class.java).apply {
-                        putExtra("EXTRA_TITLE", title)
-                        putExtra("EXTRA_CHANNEL", channelName)
-                        putExtra("EXTRA_TIME", startTime)
-                        putExtra("EXTRA_MSG", "🎬 يبدأ الآن عرض \"$title\" على قناة $channelName")
-                        putExtra("EXTRA_CODE", code)
-                    }
-                    val pi = PendingIntent.getBroadcast(context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                    scheduleAlarm(alarmManager, showTimeMillis, pi)
-                }
-
-                prefs.edit().putBoolean("rem_$broadcastId", true).apply()
-                Toast.makeText(
-                    context,
-                    "🔔 تم ضبط تذكير \"$title\" (قبل العرض بساعة، و 10 دقائق، وعند البدء) بنجاح!",
-                    Toast.LENGTH_LONG
-                ).show()
-                return true
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        val showTimeMillis = parseBaseDatetime(airing.startDatetime)
+        if (showTimeMillis == null || showTimeMillis <= System.currentTimeMillis()) {
+            Toast.makeText(context, "لا يمكن ضبط تذكير لعرض بدأ بالفعل", Toast.LENGTH_SHORT).show()
+            return false
         }
-        return false
+        val record = JSONObject().apply {
+            put("at", showTimeMillis)
+            put("title", title)
+            put("channel", channelName)
+            put("time", airing.startTime)
+            put("h1", options.remind1HourBefore)
+            put("m10", options.remind10MinBefore)
+            put("now", options.remindAtShowTime)
+        }
+        val key = keyFor(airing)
+        prefs(context).edit().putString(KEY_PREFIX + key, record.toString()).apply()
+        val exact = arm(context, key, record)
+
+        val msg = if (exact) "🔔 تم ضبط تذكير \"$title\" بنجاح!"
+        else "🔔 تم ضبط تذكير \"$title\" (قد يتأخر قليلاً: فعّل \"المنبهات والتذكيرات\" للتطبيق من الإعدادات)"
+        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+        return true
     }
 
-    private fun scheduleAlarm(alarmManager: AlarmManager, timeMillis: Long, pendingIntent: PendingIntent) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, timeMillis, pendingIntent)
-        } else {
-            alarmManager.setExact(AlarmManager.RTC_WAKEUP, timeMillis, pendingIntent)
+    /** Re-arms all stored future reminders and drops expired ones. Called on boot / app update. */
+    fun rescheduleAll(context: Context) {
+        val p = prefs(context)
+        val now = System.currentTimeMillis()
+        p.all.forEach { (k, v) ->
+            if (!k.startsWith(KEY_PREFIX) || v !is String) return@forEach
+            try {
+                val record = JSONObject(v)
+                if (record.getLong("at") <= now) p.edit().remove(k).apply()
+                else arm(context, k.removePrefix(KEY_PREFIX), record)
+            } catch (_: Exception) {
+                p.edit().remove(k).apply()
+            }
+        }
+    }
+
+    /** @return true when exact alarms were used. */
+    private fun arm(context: Context, key: String, record: JSONObject): Boolean {
+        val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val showAt = record.getLong("at")
+        val title = record.optString("title")
+        val channel = record.optString("channel")
+        val time = record.optString("time")
+        val now = System.currentTimeMillis()
+        val exact = canScheduleExact(context)
+
+        OFFSETS.forEach { (type, before) ->
+            val enabled = when (type) {
+                1 -> record.optBoolean("h1", true)
+                2 -> record.optBoolean("m10", true)
+                else -> record.optBoolean("now", true)
+            }
+            val at = showAt - before
+            if (!enabled || at <= now) return@forEach
+            val code = requestCode(key, type)
+            val message = when (type) {
+                1 -> "⏰ تذكير: يبدأ بعد ساعة عرض \"$title\" على قناة $channel"
+                2 -> "⏳ اقترب الموعد: يبدأ بعد 10 دقائق عرض \"$title\" على قناة $channel"
+                else -> "🎬 يبدأ الآن عرض \"$title\" على قناة $channel"
+            }
+            val intent = Intent(context, ReminderReceiver::class.java).apply {
+                putExtra("EXTRA_TITLE", title)
+                putExtra("EXTRA_CHANNEL", channel)
+                putExtra("EXTRA_TIME", time)
+                putExtra("EXTRA_MSG", message)
+                putExtra("EXTRA_CODE", code)
+            }
+            val pi = PendingIntent.getBroadcast(
+                context, code, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            try {
+                if (exact) {
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                } else {
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                }
+            } catch (e: SecurityException) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+            }
+        }
+        return exact
+    }
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                ReminderManager.rescheduleAll(context)
+                ScheduleSyncWorker.enqueue(context)
+            }
         }
     }
 }

@@ -106,15 +106,12 @@ def parse_schedule(html, channel_id, channel_name):
         if not title:
             continue
 
-        # Convert UTC from Rotana API to Cairo/KSA Local Time (UTC+3)
-        try:
-            raw_dt = datetime.strptime(f"{current_date} {start_time}", "%Y-%m-%d %H:%M")
-            local_dt = raw_dt + timedelta(hours=3)
-            local_date = local_dt.strftime("%Y-%m-%d")
-            local_start_time = local_dt.strftime("%H:%M")
-        except Exception:
-            local_date = current_date
-            local_start_time = start_time
+        # Times are published exactly as shown on the Rotana page.
+        # NOTE: an earlier "+3h UTC conversion" here never ran (timedelta was not
+        # imported, so the NameError was swallowed). Behaviour is kept unchanged on
+        # purpose until the page's time zone is verified against a live broadcast.
+        local_date = current_date
+        local_start_time = start_time
 
         programs.append({
             "source": "rotana",
@@ -320,4 +317,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    main()

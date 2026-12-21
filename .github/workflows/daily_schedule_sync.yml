@@ -1,15 +1,21 @@
-name: Daily TV Schedules Sync (Africa/Cairo 00:00 Midnight)
+name: Daily TV Schedules Sync (Africa/Cairo)
 
 on:
   schedule:
-    # 21:00 UTC = 00:00 Cairo in Summer (UTC+3)
-    # 22:00 UTC = 00:00 Cairo in Winter (UTC+2)
-    # check_cairo_midnight.py ensures execution strictly once per day at 00:00 Cairo time
-    - cron: '0 21,22 * * *'
+    # First attempt right after Cairo midnight (21:00 UTC summer / 22:00 UTC winter),
+    # then retries every 3 hours. check_cairo_midnight.py skips once today's dataset exists,
+    # so a delayed or failed run is picked up by the next tick instead of losing the day.
+    - cron: '5 21,22 * * *'
+    - cron: '5 1,4,7,10,13,16,19 * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
+  issues: write
+
+concurrency:
+  group: daily-schedule-sync
+  cancel-in-progress: false
 
 jobs:
   sync_schedules:
@@ -38,6 +44,8 @@ jobs:
         if: steps.check_time.outputs.should_run == 'true'
         run: |
           python generate_fresh_daily_schedules.py
+        env:
+          TMDB_ACCESS_TOKEN: ${{ secrets.TMDB_ACCESS_TOKEN }}
 
       - name: Publish to Public Releases Repository (tv-guide-releases)
         if: steps.check_time.outputs.should_run == 'true'
@@ -52,5 +60,19 @@ jobs:
         run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/schedules.json data/metadata.json android/app/src/main/assets/schedules.json android/app/src/main/assets/metadata.json
+          git add data/schedules.json data/metadata.json android/app/src/main/assets/metadata.json
           git diff --quiet && git diff --staged --quiet || (git commit -m "chore(data): automated daily schedule sync [$(date -u +'%Y-%m-%d')]" && git push)
+
+      - name: Open issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Daily schedule sync failed ($(date -u +'%Y-%m-%d'))"
+          existing=$(gh issue list --repo "${{ github.repository }}" --state open --search "Daily schedule sync failed in:title" --json number --jq '.[0].number')
+          body="Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --repo "${{ github.repository }}" --body "Failed again. $body"
+          else
+            gh issue create --repo "${{ github.repository }}" --title "$title" --body "$body"
+          fi

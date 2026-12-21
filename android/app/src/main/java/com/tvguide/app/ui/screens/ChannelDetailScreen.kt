@@ -37,6 +37,7 @@ import com.tvguide.app.data.models.Frequency
 import com.tvguide.app.ui.components.ReminderOptionsDialog
 import com.tvguide.app.ui.theme.*
 import com.tvguide.app.util.ReminderManager
+import com.tvguide.app.util.TimezoneHelper
 import java.util.Calendar
 
 enum class AiringStatus {
@@ -45,75 +46,36 @@ enum class AiringStatus {
     UPCOMING
 }
 
-private fun parseDateAndTimeToMillis(dateStr: String?, timeStr: String?, allowNextDay: Boolean = false): Long {
-    if (dateStr.isNullOrBlank() || timeStr.isNullOrBlank()) return 0L
-    return try {
-        val dParts = dateStr.split("-").mapNotNull { it.toIntOrNull() }
-        val tParts = timeStr.split(":").mapNotNull { it.toIntOrNull() }
-        if (dParts.size == 3 && tParts.size >= 2) {
-            val cal = Calendar.getInstance()
-            cal.set(dParts[0], dParts[1] - 1, dParts[2], tParts[0], tParts[1], 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            if (allowNextDay) cal.add(Calendar.DAY_OF_MONTH, 1)
-            cal.timeInMillis
-        } else 0L
-    } catch (e: Exception) {
-        0L
-    }
+/**
+ * Start/end instants of an airing, from its raw Cairo datetimes, so the status is right
+ * whatever time zone the user picked or the phone uses. An end at or before the start
+ * means the show crosses midnight.
+ */
+private fun airingWindow(airing: Airing): Pair<Long, Long>? {
+    val start = TimezoneHelper.baseDatetimeToMillis(airing.startDatetime) ?: return null
+    var end = TimezoneHelper.baseDatetimeToMillis(airing.endDatetime) ?: start
+    if (airing.endDatetime != null && end <= start) end += 24 * 60 * 60 * 1000L
+    return start to end
 }
 
-fun calculateAiringStatus(date: String?, startTime: String?, endTime: String?): AiringStatus {
-    if (startTime.isNullOrBlank()) return AiringStatus.UPCOMING
-    val now = Calendar.getInstance()
-    val nowMillis = now.timeInMillis
-    val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(now.time)
-    val d = if (!date.isNullOrBlank() && date.contains("-")) date else todayStr
-
-    val et = endTime ?: startTime
-    val sParts = startTime.split(":").mapNotNull { it.toIntOrNull() }
-    val eParts = et.split(":").mapNotNull { it.toIntOrNull() }
-    val isCrossingMidnight = if (sParts.size >= 2 && eParts.size >= 2) {
-        (eParts[0] * 60 + eParts[1]) < (sParts[0] * 60 + sParts[1])
-    } else false
-
-    val sMillis = parseDateAndTimeToMillis(d, startTime)
-    val eMillis = parseDateAndTimeToMillis(d, et, allowNextDay = isCrossingMidnight)
-
-    if (sMillis == 0L || eMillis == 0L) return AiringStatus.UPCOMING
-
+fun calculateAiringStatus(airing: Airing): AiringStatus {
+    val (start, end) = airingWindow(airing) ?: return AiringStatus.UPCOMING
+    val now = System.currentTimeMillis()
     return when {
-        nowMillis in sMillis until eMillis -> AiringStatus.LIVE
-        nowMillis >= eMillis -> AiringStatus.ENDED
+        now in start until end -> AiringStatus.LIVE
+        now >= end -> AiringStatus.ENDED
         else -> AiringStatus.UPCOMING
     }
 }
 
-fun calculateLiveMetrics(date: String?, startTime: String?, endTime: String?): Pair<Int, Int> {
-    if (startTime.isNullOrBlank()) return Pair(50, 15)
-    return try {
-        val now = Calendar.getInstance()
-        val nowMillis = now.timeInMillis
-        val todayStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(now.time)
-        val d = if (!date.isNullOrBlank() && date.contains("-")) date else todayStr
-
-        val nonNullEt = if (!endTime.isNullOrBlank()) endTime else startTime
-        val sParts = startTime.split(":").mapNotNull { it.toIntOrNull() }
-        val eParts = nonNullEt.split(":").mapNotNull { it.toIntOrNull() }
-        val isCrossingMidnight = if (sParts.size >= 2 && eParts.size >= 2) {
-            (eParts[0] * 60 + eParts[1]) < (sParts[0] * 60 + sParts[1])
-        } else false
-
-        val sMillis = parseDateAndTimeToMillis(d, startTime)
-        val eMillis = parseDateAndTimeToMillis(d, nonNullEt, allowNextDay = isCrossingMidnight)
-
-        val totalDurationMin = ((eMillis - sMillis) / (60 * 1000)).toInt().coerceAtLeast(1)
-        val elapsedMin = ((nowMillis - sMillis) / (60 * 1000)).toInt().coerceIn(0, totalDurationMin)
-        val progress = ((elapsedMin * 100) / totalDurationMin).coerceIn(5, 95)
-        val remaining = ((eMillis - nowMillis) / (60 * 1000)).toInt().coerceIn(1, 180)
-        Pair(progress, remaining)
-    } catch (e: Exception) {
-        Pair(50, 15)
-    }
+fun calculateLiveMetrics(airing: Airing): Pair<Int, Int> {
+    val (start, end) = airingWindow(airing) ?: return Pair(50, 15)
+    val now = System.currentTimeMillis()
+    val totalDurationMin = ((end - start) / (60 * 1000)).toInt().coerceAtLeast(1)
+    val elapsedMin = ((now - start) / (60 * 1000)).toInt().coerceIn(0, totalDurationMin)
+    val progress = ((elapsedMin * 100) / totalDurationMin).coerceIn(5, 95)
+    val remaining = ((end - now) / (60 * 1000)).toInt().coerceIn(1, 180)
+    return Pair(progress, remaining)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,7 +107,7 @@ fun ChannelDetailScreen(
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val liveIndex = remember(schedule) {
-        schedule.indexOfFirst { calculateAiringStatus(it.date, it.startTime, it.endTime) == AiringStatus.LIVE }
+        schedule.indexOfFirst { calculateAiringStatus(it) == AiringStatus.LIVE }
     }
     val groupedSchedule = remember(schedule) {
         schedule.groupBy { it.date ?: "اليوم" }
@@ -357,7 +319,7 @@ fun ChannelDetailScreen(
             groupedSchedule.forEach { (dateStr, dateItems) ->
                 item(key = "header_$dateStr") {
                     val cal = Calendar.getInstance()
-                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault())
+                    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                     val todayStr = sdf.format(cal.time)
                     cal.add(Calendar.DAY_OF_MONTH, 1)
                     val tomorrowStr = sdf.format(cal.time)
@@ -396,13 +358,13 @@ fun ChannelDetailScreen(
                 }
 
                 items(dateItems, key = { it.broadcastId }) { item ->
-                    val status = calculateAiringStatus(item.date, item.startTime, item.endTime)
-                    val isReminderSet = ReminderManager.isReminderSet(context, item.broadcastId)
+                    val status = calculateAiringStatus(item)
+                    val isReminderSet = ReminderManager.isReminderSet(context, item)
 
                     when (status) {
                         AiringStatus.LIVE -> {
                             // 🔴 LIVE AIRING CARD (Distinct Vibrant Red Highlight & Progress Bar)
-                            val (progress, remaining) = calculateLiveMetrics(item.date, item.startTime, item.endTime)
+                            val (progress, remaining) = calculateLiveMetrics(item)
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -619,8 +581,8 @@ fun ChannelDetailScreen(
                                     // Reminder Button
                                     IconButton(
                                         onClick = {
-                                            if (ReminderManager.isReminderSet(context, item.broadcastId)) {
-                                                ReminderManager.cancelReminder(context, item.broadcastId, item.title)
+                                            if (ReminderManager.isReminderSet(context, item)) {
+                                                ReminderManager.cancelReminder(context, item, item.title)
                                                 refreshTrigger++
                                             } else {
                                                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -673,10 +635,9 @@ fun ChannelDetailScreen(
                 onConfirm = { options ->
                     ReminderManager.setReminder(
                         context = context,
-                        broadcastId = airing.broadcastId,
+                        airing = airing,
                         title = airing.title,
                         channelName = channel.displayName,
-                        startTime = airing.startTime,
                         options = options
                     )
                     refreshTrigger++

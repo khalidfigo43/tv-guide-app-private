@@ -1,9 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+// Local secrets: android/local.properties (git-ignored) or environment variables (CI).
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun secret(name: String): String = (localProps.getProperty(name) ?: System.getenv(name) ?: "").trim()
 
 android {
     namespace = "com.tvguide.app"
@@ -17,12 +26,51 @@ android {
         versionName = "1.0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "TMDB_API_KEY", "\"${secret("TMDB_API_KEY")}\"")
+
+        // AdMob: Google's official test IDs by default; ads stay off unless real IDs are set.
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        buildConfigField("boolean", "ADS_ENABLED", "false")
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
+        buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
+    }
+
+    // Real AdMob IDs (ADMOB_APP_ID, ADMOB_BANNER_ID, ADMOB_INTERSTITIAL_ID) turn ads on in release only.
+    val admobAppId = secret("ADMOB_APP_ID")
+    val admobBannerId = secret("ADMOB_BANNER_ID")
+    val admobInterstitialId = secret("ADMOB_INTERSTITIAL_ID")
+    val hasAdmob = admobAppId.isNotEmpty() && admobBannerId.isNotEmpty() && admobInterstitialId.isNotEmpty()
+
+    // Release signing. Provide RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD,
+    // RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD in local.properties or env.
+    // Without them the release build falls back to the debug key (local testing only).
+    val releaseStoreFile = secret("RELEASE_STORE_FILE")
+    val hasReleaseKey = releaseStoreFile.isNotEmpty() && rootProject.file(releaseStoreFile).exists()
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile)
+                storePassword = secret("RELEASE_STORE_PASSWORD")
+                keyAlias = secret("RELEASE_KEY_ALIAS")
+                keyPassword = secret("RELEASE_KEY_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
         release {
+            if (hasAdmob) {
+                manifestPlaceholders["admobAppId"] = admobAppId
+                buildConfigField("boolean", "ADS_ENABLED", "true")
+                buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+                buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
+            }
             isMinifyEnabled = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else {
+                logger.warn("WARNING: release keystore not configured; signing release with DEBUG key.")
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -62,16 +110,11 @@ dependencies {
     implementation(libs.coil.compose)
 
     // Networking & Serialization
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.converter.kotlinx.serialization)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp.logging.interceptor)
 
-    // Supabase (Auth, RLS, Realtime)
-    implementation(platform(libs.supabase.bom))
-    implementation(libs.supabase.postgrest)
-    implementation(libs.supabase.auth)
-    implementation(libs.ktor.client.android)
+    // Background schedule refresh
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
 
     // Coroutines
     implementation(libs.kotlinx.coroutines.android)

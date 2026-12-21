@@ -89,7 +89,11 @@ def generate_stable_program_id(title: str, title_en: Optional[str] = None, sourc
     """Generates a stable, deterministic program identity across runs."""
     if source_id and str(source_id).strip():
         clean_sid = str(source_id).strip()
-        if not clean_sid.isdigit() or len(clean_sid) > 4:
+        # Idempotent: ids that already carry the prefix (possibly repeated by older
+        # runs, e.g. "prog_prog_prog_x") collapse back to a single "prog_x".
+        while clean_sid.startswith("prog_"):
+            clean_sid = clean_sid[len("prog_"):]
+        if clean_sid and (not clean_sid.isdigit() or len(clean_sid) > 4):
             return f"prog_{clean_sid}"
 
     norm_ar = normalize_text_for_matching(title)
