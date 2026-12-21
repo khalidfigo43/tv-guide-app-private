@@ -1,5 +1,7 @@
 package com.tvguide.app.data.repository
 
+import com.tvguide.app.util.PosterResolver
+
 import android.content.Context
 import com.tvguide.app.data.classifier.CanonicalContentType
 import com.tvguide.app.data.classifier.ContentClassifier
@@ -303,6 +305,7 @@ class TvGuideRepository(
             cachedChannels = (channelsLoaded ?: emptyList())
                 .filter { !isIgnoredChannel(it.id, it.displayName) && !isIgnoredChannel(it.id, it.nameEn) && !isIgnoredChannel(it.id, it.nameAr) }
             channelMap = cachedChannels.associateBy { it.id }
+            PosterResolver.setKnownLogos(cachedChannels.mapNotNull { it.logoUrl })
             paidChannelIds = cachedChannels.filter { it.isPaidChannel }.map { it.id }.toSet()
 
             indexedChannels = cachedChannels.map { ch ->
@@ -407,7 +410,7 @@ class TvGuideRepository(
                 val st = current.startTime
                 val et = current.endTime ?: "13:00"
                 val logo = ch?.logoUrl
-                val poster = current.poster?.takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: logo
+                val poster = current.poster.let(PosterResolver::usable) ?: logo
                 val overview = current.overview
                 val rating = current.rating ?: "7.5"
                 val channelName = ch?.displayName ?: "قناة"
@@ -491,7 +494,7 @@ class TvGuideRepository(
                 val st = nextShow.startTime
                 val et = nextShow.endTime ?: "14:00"
                 val logo = ch?.logoUrl
-                val poster = nextShow.poster?.takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: logo
+                val poster = nextShow.poster.let(PosterResolver::usable) ?: logo
                 val overview = nextShow.overview
                 val rating = nextShow.rating ?: "7.5"
                 val channelName = ch?.displayName ?: "قناة"
@@ -548,7 +551,7 @@ class TvGuideRepository(
             val contentList = filteredSummaries.map { s ->
                 val ch = channelMap[s.nearestChannelId]
                 val chName = ch?.displayName ?: (if (!s.nearestChannelName.isNullOrBlank() && s.nearestChannelName != "قناة") s.nearestChannelName else null) ?: "قناة"
-                val resolvedPoster = s.poster?.takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: ch?.logoUrl
+                val resolvedPoster = s.poster.let(PosterResolver::usable) ?: ch?.logoUrl
                 val airings = if (!s.nearestDate.isNullOrBlank() && !s.nearestTime.isNullOrBlank()) {
                     listOf(
                         Airing(
@@ -612,7 +615,7 @@ class TvGuideRepository(
                     title = a.title,
                     channelName = ch?.displayName ?: "قناة",
                     channelLogo = ch?.logoUrl,
-                    poster = a.poster ?: show.poster,
+                    poster = PosterResolver.usable(a.poster) ?: PosterResolver.usable(show.poster) ?: ch?.logoUrl,
                     date = TimezoneHelper.shiftDate(a.date, a.startTime, timezoneOffset),
                     startTime = TimezoneHelper.adjustTime(a.startTime, timezoneOffset),
                     endTime = a.endTime?.let { TimezoneHelper.adjustTime(it, timezoneOffset) },
@@ -629,8 +632,8 @@ class TvGuideRepository(
                 contentType = show.programType,
                 releaseYear = 2024,
                 rating = show.rating ?: "7.5",
-                posterPath = show.poster,
-                backdropPath = show.poster,
+                posterPath = PosterResolver.usable(show.poster),
+                backdropPath = PosterResolver.usable(show.poster),
                 overview = show.overview,
                 overviewAr = show.overview,
                 genres = listOf(show.programType),
@@ -675,7 +678,7 @@ class TvGuideRepository(
                     title = a.title,
                     channelName = ch?.displayName ?: "قناة",
                     channelLogo = ch?.logoUrl,
-                    poster = a.poster?.takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: ch?.logoUrl,
+                    poster = a.poster.let(PosterResolver::usable) ?: ch?.logoUrl,
                     date = TimezoneHelper.shiftDate(a.date, a.startTime, timezoneOffset),
                     startTime = TimezoneHelper.adjustTime(a.startTime, timezoneOffset),
                     endTime = a.endTime?.let { TimezoneHelper.adjustTime(it, timezoneOffset) },
@@ -735,8 +738,8 @@ class TvGuideRepository(
                         contentType = s.programType,
                         releaseYear = 2024,
                         rating = s.rating ?: "7.5",
-                        posterPath = s.poster,
-                        backdropPath = s.poster,
+                        posterPath = PosterResolver.usable(s.poster),
+                        backdropPath = PosterResolver.usable(s.poster),
                         overview = s.overview,
                         overviewAr = s.overview,
                         genres = listOf(s.programType),
@@ -792,8 +795,14 @@ class TvGuideRepository(
 
     suspend fun syncLatestSchedulesOnline(force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
         // The UI and the background worker may both ask for a sync; run one at a time.
-        syncMutex.withLock { syncLocked(force) }
+        val applied = syncMutex.withLock { syncLocked(force) }
+        if (applied) _dataVersion.value = _dataVersion.value + 1
+        applied
     }
+
+    // Bumped after every sync that changed the local DB, whoever ran it (UI or worker).
+    private val _dataVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val dataVersion: kotlinx.coroutines.flow.StateFlow<Long> = _dataVersion
 
     private fun syncLocked(force: Boolean): Boolean {
         val db = database ?: return false
@@ -819,7 +828,9 @@ class TvGuideRepository(
             val todayCount = db.getSchedulesCountForDate(todayStr)
             val isExpiredOrEmpty = maxDate == null || maxDate < todayStr || todayCount < 30
 
-            val shouldSync = force || isExpiredOrEmpty || (remoteVersion > localVersion)
+            // `force` (manual refresh) re-checks the server now; it never re-downloads data
+            // that is already current.
+            val shouldSync = isExpiredOrEmpty || (remoteVersion > localVersion)
             if (!shouldSync && localVersion > 0) {
                 android.util.Log.i("TvGuideSync", "Local version $localVersion is up-to-date with remote $remoteVersion. No sync needed.")
                 return false

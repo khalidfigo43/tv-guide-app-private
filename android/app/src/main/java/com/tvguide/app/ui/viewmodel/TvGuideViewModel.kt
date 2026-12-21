@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 enum class AppTab {
@@ -70,7 +71,12 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
         // 1. Instant local load (T2 -> T3 -> T4)
         loadData()
 
-        // 2. Safe background sync - starts after 8 seconds so UI is completely rendered
+        // 2. Reload whenever any sync (this one or the background worker) changes the DB.
+        viewModelScope.launch {
+            repository.dataVersion.drop(1).collect { loadData() }
+        }
+
+        // 3. Safe background sync - starts after 8 seconds so UI is completely rendered
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 delay(8000)
@@ -79,9 +85,6 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
                 val updated = repository.syncLatestSchedulesOnline(force = false)
                 val t6SyncEnd = System.currentTimeMillis()
                 android.util.Log.i("TvGuideStartup", "T6: Background sync finished in ${t6SyncEnd - t5SyncStart}ms (updated=$updated)")
-                if (updated) {
-                    loadData()
-                }
             } catch (e: Throwable) {
                 android.util.Log.w("TvGuideStartup", "Background sync completed safely: ${e.message}")
             }
@@ -181,8 +184,8 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isRefreshing = true)
             try {
+                // A successful sync bumps dataVersion, which triggers loadData().
                 val updated = repository.syncLatestSchedulesOnline(force = true)
-                loadData()
                 _uiState.value = _uiState.value.copy(isRefreshing = false)
                 onComplete(updated)
             } catch (e: Throwable) {

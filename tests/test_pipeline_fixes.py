@@ -55,3 +55,18 @@ class MergeTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RealPosterTest(unittest.TestCase):
+    def test_rejects_channel_logos_and_placeholders(self):
+        from generate_fresh_daily_schedules import real_poster
+        self.assertIsNone(real_poster("https://images.tv.osn.com/colossus/images/channel_logos/v1/TLC.png"))
+        self.assertIsNone(real_poster("https://content.osn.com/bob/channellogo/x/Fan_Legacy.png"))
+        self.assertIsNone(real_poster("https://media0106.elcinema.com/blank_photos/150x200.jpg"))
+        self.assertIsNone(real_poster("data:image/png;base64,AA"))
+        self.assertIsNone(real_poster(None))
+
+    def test_keeps_real_poster(self):
+        from generate_fresh_daily_schedules import real_poster
+        url = "https://image.tmdb.org/t/p/w500/abc.jpg"
+        self.assertEqual(real_poster(url), url)

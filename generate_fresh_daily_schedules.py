@@ -19,6 +19,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
 
 
+_CHANNEL_LOGOS = {
+    str(c.get("logo_url")).strip() for c in ALL_CHANNELS_CATALOG if c.get("logo_url")
+}
+
+
+def real_poster(url: Any) -> Any:
+    """Return url only if it is a real program image.
+
+    Programs are keyed by title and shared across channels, so a channel logo or a
+    placeholder stored as a program poster shows up on unrelated channels.
+    """
+    if not url:
+        return None
+    u = str(url).strip()
+    low = u.lower()
+    if not low.startswith("http"):
+        return None
+    if "blank_photos" in low or "channel_logo" in low or "channellogo" in low:
+        return None
+    if u in _CHANNEL_LOGOS:
+        return None
+    return u
+
+
 def get_cairo_today() -> str:
     """Returns today's date in Africa/Cairo timezone (UTC+2 or UTC+3)."""
     try:
@@ -226,8 +250,8 @@ def merge_and_upsert_schedules(
             continue
         t = s.get("title")
         if t:
-            if s.get("poster") and not str(s.get("poster", "")).startswith("data:"):
-                title_to_poster[t] = s.get("poster")
+            if real_poster(s.get("poster")):
+                title_to_poster[t] = real_poster(s.get("poster"))
             if s.get("overview"):
                 title_to_overview[t] = s.get("overview")
             if s.get("cast"):
@@ -284,7 +308,7 @@ def merge_and_upsert_schedules(
         is_paid = item.get("is_paid", ch_info.get("is_paid", False))
         title = item.get("title", "").strip()
 
-        poster = item.get("poster") or title_to_poster.get(title) or ch_logo
+        poster = real_poster(item.get("poster")) or title_to_poster.get(title) or ch_logo
         overview = item.get("overview") or title_to_overview.get(title, f"عرض تلفزيوني على {ch_name}")
         program_type = item.get("programType") or title_to_type.get(
             title,
@@ -654,18 +678,16 @@ def main():
                 "classificationSource": cls_res.source,
                 "priority": CONTENT_PRIORITY.get(canonical_type, 4)
             }
-            poster = s.get("poster")
-            if not poster or str(poster).startswith("data:"):
-                cache_item = tmdb_cache.get(title)
-                if isinstance(cache_item, dict) and cache_item.get("poster"):
-                    poster = cache_item["poster"]
-                elif title in existing_programs and existing_programs[title].get("poster"):
-                    poster = existing_programs[title]["poster"]
-                elif ch_info.get("logo_url"):
-                    poster = ch_info.get("logo_url")
-
-            if poster and not str(poster).startswith("data:"):
-                meta["poster"] = poster
+            # Catalog entries are shared by every channel airing this title, so only a
+            # real program image goes here, never a channel logo.
+            cache_item = tmdb_cache.get(title)
+            catalog_poster = (
+                real_poster(s.get("poster"))
+                or (real_poster(cache_item.get("poster")) if isinstance(cache_item, dict) else None)
+                or real_poster((existing_programs.get(title) or {}).get("poster"))
+            )
+            if catalog_poster:
+                meta["poster"] = catalog_poster
             if s.get("overview"):
                 meta["overview"] = s.get("overview")
             if s.get("rating") and s.get("rating") != "7.5":
@@ -678,7 +700,13 @@ def main():
                 ]
             programs_catalog[title] = meta
 
-        poster_to_use = poster or s.get("poster") or ch_info.get("logo_url")
+        # Per airing: its own real poster, else the catalog's, else its own channel logo.
+        # (Previously a stale `poster` from an earlier, different title leaked in here.)
+        poster_to_use = (
+            real_poster(s.get("poster"))
+            or programs_catalog[title].get("poster")
+            or ch_info.get("logo_url")
+        )
         min_item = {
             "channelId": ch_id,
             "programId": stable_id,

@@ -46,6 +46,53 @@ object PosterResolver {
         dbInstance = db
     }
 
+    // Every channel logo we know about. A program "poster" equal to one of these is a
+    // channel logo stored under a shared title, so it would show the wrong channel's logo.
+    @Volatile
+    private var knownLogos: Set<String> = emptySet()
+
+    fun setKnownLogos(logos: Collection<String>) {
+        knownLogos = logos.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    }
+
+    /**
+     * Returns [url] only if it is a real program image. Rejects blanks, data URIs,
+     * placeholder images and channel logos (those come from the airing's own channel).
+     */
+    fun usable(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        val u = url.trim()
+        val l = u.lowercase()
+        if (!l.startsWith("http")) return null
+        if ("blank_photos" in l || "channel_logo" in l || "channellogo" in l) return null
+        if (u in knownLogos) return null
+        return u
+    }
+
+    // Titles too generic to search for: any match would be a random picture.
+    private val GENERIC_TITLE = Regex(
+        "^(?:نشر[ةه]|موجز|اخبار|أخبار|الأخبار|الاخبار|عناوين|حصاد|تغطي[ةه]|بث مباشر|مباشر|فاصل|قرآن|القرآن|اذان|أذان|news|bulletin|headlines|live)",
+        RegexOption.IGNORE_CASE
+    )
+    private val REPEAT_SUFFIX = Regex("\\s*[-–(\\[]\\s*(?:إعاد[ةه]|اعاد[ةه]|repeat|rerun)\\s*[)\\]]?\\s*$", RegexOption.IGNORE_CASE)
+
+    internal fun searchableTitle(title: String): String? {
+        var t = title.replace(REPEAT_SUFFIX, "").trim()
+        t = t.replace(Regex("^(?:مسلسل|فيلم|برنامج|مسرحية|عرض|سهرة)\\s+"), "").trim()
+        if (t.length < 3) return null
+        if (GENERIC_TITLE.containsMatchIn(t)) return null
+        return t
+    }
+
+    /** True when a search hit's title is the same show as [query], not just a fuzzy neighbour. */
+    internal fun titlesMatch(query: String, candidate: String?): Boolean {
+        if (candidate.isNullOrBlank()) return false
+        val a = ArabicSearchHelper.normalizeArabic(query.lowercase()).replace(Regex("[^\\p{L}\\p{N}]"), "")
+        val b = ArabicSearchHelper.normalizeArabic(candidate.lowercase()).replace(Regex("[^\\p{L}\\p{N}]"), "")
+        if (a.isEmpty() || b.isEmpty()) return false
+        return a == b
+    }
+
     fun getCached(title: String): String? {
         val clean = ArabicSearchHelper.normalizeArabic(title.trim().lowercase())
         return if (clean.isNotBlank()) memoryCache[clean] else null
@@ -57,17 +104,15 @@ object PosterResolver {
         channelLogo: String? = null
     ): String? = withContext(Dispatchers.IO) {
         // 1. Tier 1: Existing poster
-        if (!existingPoster.isNullOrBlank() && !existingPoster.startsWith("data:") && existingPoster != channelLogo) {
-            return@withContext existingPoster
-        }
+        usable(existingPoster)?.takeIf { it != channelLogo }?.let { return@withContext it }
 
         val clean = ArabicSearchHelper.normalizeArabic(title.trim().lowercase())
         if (clean.isBlank()) return@withContext channelLogo
 
         memoryCache[clean]?.let { return@withContext it }
 
-        val stripped = title.replace(Regex("^(?:مسلسل|فيلم|برنامج|مسرحية|عرض|سهرة)\\s+"), "").trim()
-        val queryTitle = if (stripped.length >= 2) stripped else title.trim()
+        // Generic titles (news, live, ...) would match a random picture: keep the channel logo.
+        val queryTitle = searchableTitle(title) ?: return@withContext channelLogo
 
         // 2. Tier 2: TMDB Arabic Search (ar-SA)
         val tmdbAr = searchTmdb(queryTitle, "ar-SA")
@@ -97,13 +142,9 @@ object PosterResolver {
             return@withContext wiki
         }
 
-        // 6. Tier 6: Official Channel Logo fallback (Guaranteed no blank card)
-        if (!channelLogo.isNullOrBlank()) {
-            memoryCache[clean] = channelLogo
-            return@withContext channelLogo
-        }
-
-        null
+        // 6. Tier 6: the airing's own channel logo. Not cached: the same title can air
+        // on other channels, which must show their own logo.
+        channelLogo
     }
 
     private fun cacheAndPersist(cacheKey: String, originalTitle: String, posterUrl: String) {
@@ -126,6 +167,8 @@ object PosterResolver {
                     val results = json.optJSONArray("results") ?: return null
                     for (i in 0 until results.length()) {
                         val item = results.getJSONObject(i)
+                        val names = listOf("title", "name", "original_title", "original_name").map { item.optString(it) }
+                        if (names.none { titlesMatch(title, it) }) continue
                         val p = item.optString("poster_path")
                         if (!p.isNullOrBlank() && p != "null") {
                             return "https://image.tmdb.org/t/p/w500$p"
@@ -148,6 +191,7 @@ object PosterResolver {
                 if (resp.isSuccessful) {
                     val body = resp.body?.string() ?: return null
                     val json = JSONObject(body)
+                    if (!titlesMatch(title, json.optString("name"))) return null
                     val imageObj = json.optJSONObject("image")
                     val original = imageObj?.optString("original") ?: imageObj?.optString("medium")
                     if (!original.isNullOrBlank() && original != "null") {
@@ -205,11 +249,9 @@ fun rememberResolvedPoster(
     channelLogo: String?
 ): String? {
     var posterState by remember(title, initialPoster, channelLogo) {
-        val immediate = if (!initialPoster.isNullOrBlank() && !initialPoster.startsWith("data:") && initialPoster != channelLogo) {
-            initialPoster
-        } else {
-            PosterResolver.getCached(title) ?: channelLogo
-        }
+        val immediate = PosterResolver.usable(initialPoster)?.takeIf { it != channelLogo }
+            ?: PosterResolver.getCached(title)
+            ?: channelLogo
         mutableStateOf(immediate)
     }
 
