@@ -70,3 +70,37 @@ class RealPosterTest(unittest.TestCase):
         from generate_fresh_daily_schedules import real_poster
         url = "https://image.tmdb.org/t/p/w500/abc.jpg"
         self.assertEqual(real_poster(url), url)
+
+
+class StoredPosterTest(unittest.TestCase):
+    def test_retained_items_drop_stored_poster(self):
+        from generate_fresh_daily_schedules import merge_and_upsert_schedules
+        existing = [{"channelId": 1, "channelName": "A", "title": "Show", "date": "2099-01-02",
+                     "startTime": "10:00", "endTime": "11:00",
+                     "poster": "https://osn-artwork.anghcdn.co/leaked.jpg"}]
+        merged, _ = merge_and_upsert_schedules(existing, [], "2099-01-01", {1: {"id": 1}})
+        self.assertIsNone(merged[0].get("poster"))
+
+    def test_fresh_poster_is_kept(self):
+        from generate_fresh_daily_schedules import merge_and_upsert_schedules
+        fresh = [{"channelId": 1, "channelName": "A", "title": "Show", "date": "2099-01-02",
+                  "startTime": "10:00", "endTime": "11:00", "poster": "https://img.example/show.jpg"}]
+        merged, _ = merge_and_upsert_schedules([], fresh, "2099-01-01", {1: {"id": 1}})
+        self.assertEqual(merged[0]["poster"], "https://img.example/show.jpg")
+
+
+class ProgramTypeTest(unittest.TestCase):
+    def test_elcinema_box_types(self):
+        from sync_accurate_elcinema import elcinema_program_type
+        self.assertEqual(elcinema_program_type(["boxed-category-1", "padded-half"], "1000 مبروك فيلم (2009)"), "movie")
+        self.assertEqual(elcinema_program_type(["boxed-category-3", "padded-half"], "بـ١٠٠ راجل مسلسل (2024)"), "series")
+        self.assertEqual(elcinema_program_type(["boxed-category-3"], "Digimon مسلسل - رسوم متحركة (2025)"), "cartoon")
+        self.assertEqual(elcinema_program_type(["boxed-category-16"], "هالة شو برنامج (2004)"), "program")
+        self.assertIsNone(elcinema_program_type(["boxed-category-0"], "كأس السوبر"))
+
+    def test_osn_movie_label_needs_runtime_and_year(self):
+        from collectors.osn.collector import osn_program_type
+        self.assertEqual(osn_program_type({"programType": "movie", "runtime": 9000, "year": 2009}), "movie")
+        self.assertIsNone(osn_program_type({"programType": "movie", "runtime": 660}))
+        self.assertIsNone(osn_program_type({"programType": "movie", "runtime": 3600}))
+        self.assertEqual(osn_program_type({"programType": "episode"}), "episode")

@@ -284,7 +284,7 @@ class OSNCollector:
                     "overview": overview,
                     "year": prog.get("year"),
                     "runtime": prog.get("runtime"),
-                    "programType": prog.get("programType") or "movie",
+                    "programType": osn_program_type(prog),
                     "rating": prog.get("osnprogram$publicRating") or "7.5",
                     "is_paid": True
                 })
@@ -293,6 +293,26 @@ class OSNCollector:
         self.schedules = formatted
         print(f"✓ Formatted {len(self.schedules)} verified official broadcasts from OSN!")
         return self.schedules
+
+
+def osn_program_type(prog: Dict[str, Any]) -> Any:
+    """Map OSN's programType to ours.
+
+    OSN labels everything that is not an episode as "movie" (news, sports, music
+    clips, talk shows). Only trust it for feature-length items with a release year;
+    otherwise return None and let the classifier decide.
+    """
+    raw = str(prog.get("programType") or "").strip().lower()
+    if raw == "episode":
+        return "episode"
+    if raw == "movie":
+        try:
+            runtime_s = int(prog.get("runtime") or 0)
+        except (TypeError, ValueError):
+            runtime_s = 0
+        if prog.get("year") and runtime_s >= 3600:
+            return "movie"
+    return None
 
 
 def run_collector() -> Dict[str, Any]:

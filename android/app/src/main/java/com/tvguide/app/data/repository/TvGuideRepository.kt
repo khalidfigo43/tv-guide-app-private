@@ -187,14 +187,9 @@ class TvGuideRepository(
         return false
     }
 
-    fun getContentBrowseTier(type: String?, title: String?, titleEn: String?, channelName: String?): Int {
-        val t = (type ?: "").lowercase().trim()
-        val tit = (title ?: "").lowercase().trim()
-        val ch = (channelName ?: "").lowercase().trim()
-        val normTit = ArabicSearchHelper.normalizeArabic(tit)
-        val normCh = ArabicSearchHelper.normalizeArabic(ch)
-
-        // 1. Negative rules: talk shows, sports, news, religion, morning shows, etc. are ALWAYS Tier 4 (Other)
+    /** News, sport, talk, religion, cooking...: never a movie or series, whatever the data says. */
+    private fun looksLikeNonFiction(title: String?): Boolean {
+        val normTit = ArabicSearchHelper.normalizeArabic((title ?: "").lowercase().trim())
         val isNegative = normTit.contains("اخبار") || normTit.contains("أخبار") || normTit.contains("نشره") ||
                 normTit.contains("نشرة") || normTit.contains("موجز") || normTit.contains("مباراه") || normTit.contains("مباراة") ||
                 normTit.contains("الدوري") || normTit.contains("كاس") || normTit.contains("كأس") || normTit.contains("بطولة") ||
@@ -206,9 +201,32 @@ class TvGuideRepository(
                 normTit.contains("معكم منى الشاذلي") || normTit.contains("كل يوم") || normTit.contains("مساء dmc") ||
                 normTit.contains("يحدث في مصر") || normTit.contains("علي مسئوليتي") || normTit.contains("على مسئوليتي") ||
                 normTit.contains("كلمة اخيرة") || normTit.contains("حفل") || normTit.contains("طرب") || normTit.contains("استوديو") ||
-                normTit.contains("برامج") || normTit.contains("بث ليلي")
+                normTit.contains("برامج") || normTit.contains("بث ليلي") ||
+                normTit.contains("كره القدم") || normTit.contains("ديربي") || normTit.contains("نيوزروم") ||
+                normTit.contains("newsroom") || normTit.contains("news") || normTit.contains("سبورت") || normTit.contains("توك شو")
+        return isNegative && !normTit.startsWith("مسلسل") && !normTit.contains("رافت الهجان") && !normTit.contains("فيلم")
+    }
 
-        if (isNegative && !normTit.startsWith("مسلسل") && !normTit.contains("رافت الهجان") && !normTit.contains("فيلم")) {
+    /**
+     * Sort key for the live lists: the user's category order (movies, series, cartoon, other
+     * by default), but titles that are obviously news/sport/talk always sort as "other",
+     * even when the source mislabels them.
+     */
+    private fun liveSortTier(type: String?, title: String?, titleEn: String?, channelName: String?): Int {
+        val settings = userSettings ?: return getContentBrowseTier(type, title, titleEn, channelName)
+        if (looksLikeNonFiction(title)) return settings.getPriorityForCategory("other")
+        return settings.getPriorityForCategory(type ?: "other")
+    }
+
+    fun getContentBrowseTier(type: String?, title: String?, titleEn: String?, channelName: String?): Int {
+        val t = (type ?: "").lowercase().trim()
+        val tit = (title ?: "").lowercase().trim()
+        val ch = (channelName ?: "").lowercase().trim()
+        val normTit = ArabicSearchHelper.normalizeArabic(tit)
+        val normCh = ArabicSearchHelper.normalizeArabic(ch)
+
+        // 1. Negative rules: talk shows, sports, news, religion, morning shows, etc. are ALWAYS Tier 4 (Other)
+        if (looksLikeNonFiction(title)) {
             return 4 // OTHER
         }
 
@@ -451,7 +469,7 @@ class TvGuideRepository(
 
             items.sortWith(
                 compareBy<NowAiringItem> {
-                    userSettings?.getPriorityForCategory(it.contentType) ?: getContentBrowseTier(it.contentType, it.title, it.titleEn, it.channelName)
+                    liveSortTier(it.contentType, it.title, it.titleEn, it.channelName)
                 }.thenBy { it.startDatetime }
             )
 
@@ -525,7 +543,7 @@ class TvGuideRepository(
 
             items.sortWith(
                 compareBy<NextAiringItem> {
-                    userSettings?.getPriorityForCategory(it.contentType) ?: getContentBrowseTier(it.contentType, it.title, it.titleEn, it.channelName)
+                    liveSortTier(it.contentType, it.title, it.titleEn, it.channelName)
                 }.thenBy { it.startDatetime }
             )
 

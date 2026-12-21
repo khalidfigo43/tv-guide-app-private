@@ -36,6 +36,20 @@ def parse_elcinema_time(time_text):
     return f"{hour:02d}:{minute:02d}"
 
 
+def elcinema_program_type(classes, box_text):
+    """ElCinema marks each work's type with a box class and a label after its title:
+    boxed-category-1 = film, -3 = series (cartoon when labelled رسوم متحركة),
+    -16 = programme. Other boxes (unlinked items, live sport) carry no type."""
+    cls = " ".join(classes)
+    if "boxed-category-1 " in cls + " " and "فيلم" in box_text:
+        return "movie"
+    if "boxed-category-3 " in cls + " ":
+        return "cartoon" if "رسوم متحركة" in box_text else "series"
+    if "boxed-category-16 " in cls + " ":
+        return "program"
+    return None
+
+
 def fetch_channel_schedule(cid, today_str):
     url = f"{ELCINEMA_BASE}/tvguide/{cid}/"
     html = ""
@@ -121,6 +135,7 @@ def fetch_channel_schedule(cid, today_str):
 
         items.append({
             "title": title,
+            "programType": elcinema_program_type(box.get("class") or [], box_text),
             "startTime": parsed_time,
             "raw_time": time_text,
             "duration_min": duration_min,
@@ -166,6 +181,7 @@ def fetch_channel_schedule(cid, today_str):
             "date": item_date_str,
             "endDate": end_date_obj.strftime("%Y-%m-%d"),
             "poster": it["poster"],
+            "programType": it.get("programType"),
             "source": "elcinema_live",
             "is_verified": True
         })

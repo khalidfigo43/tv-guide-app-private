@@ -43,6 +43,16 @@ def real_poster(url: Any) -> Any:
     return u
 
 
+def channel_type_hint(ch_name: str) -> str:
+    """Weak type hint from the channel name, used when the source gives none."""
+    low = ch_name.lower()
+    if "سينما" in ch_name or "أفلام" in ch_name or "movies" in low:
+        return "movie"
+    if "دراما" in ch_name or "مسلسلات" in ch_name or "series" in low:
+        return "series"
+    return "program"
+
+
 def get_cairo_today() -> str:
     """Returns today's date in Africa/Cairo timezone (UTC+2 or UTC+3)."""
     try:
@@ -243,21 +253,27 @@ def merge_and_upsert_schedules(
     title_to_poster = {}
     title_to_overview = {}
     title_to_cast = {}
-    title_to_type = {}
 
     for s in existing_schedules:
         if is_esports(s.get("channelName")) or is_deleted(s.get("channelId"), s.get("channelName")):
             continue
         t = s.get("title")
         if t:
-            if real_poster(s.get("poster")):
-                title_to_poster[t] = real_poster(s.get("poster"))
+            # Posters in previously published schedules are not trusted: an old bug
+            # leaked other programs' artwork into them. Only fresh collector posters
+            # (below) feed title_to_poster.
             if s.get("overview"):
                 title_to_overview[t] = s.get("overview")
             if s.get("cast"):
                 title_to_cast[t] = s.get("cast")
-            if s.get("programType"):
-                title_to_type[t] = s.get("programType")
+            # Stored programType is not reused either: OSN's blanket "movie" label
+            # spread to news/sports titles through it. The classifier re-decides.
+
+    for it in fresh_items:
+        t = (it.get("title") or "").strip()
+        fresh_poster = real_poster(it.get("poster"))
+        if t and fresh_poster and t not in title_to_poster:
+            title_to_poster[t] = fresh_poster
 
     merged_map: Dict[Tuple[Any, str, str], Dict[str, Any]] = {}
 
@@ -279,7 +295,12 @@ def merge_and_upsert_schedules(
             continue
 
         key = normalize_schedule_key(s)
-        merged_map[key] = dict(s)
+        kept = dict(s)
+        # Drop the untrusted stored poster; the title's fresh poster or the channel
+        # logo is filled in at publish time.
+        kept["poster"] = title_to_poster.get((kept.get("title") or "").strip())
+        kept["programType"] = channel_type_hint(kept.get("channelName") or "")
+        merged_map[key] = kept
         stats["retained_future"] += 1
 
     # Upsert fresh items
@@ -310,12 +331,7 @@ def merge_and_upsert_schedules(
 
         poster = real_poster(item.get("poster")) or title_to_poster.get(title) or ch_logo
         overview = item.get("overview") or title_to_overview.get(title, f"عرض تلفزيوني على {ch_name}")
-        program_type = item.get("programType") or title_to_type.get(
-            title,
-            "movie" if "سينما" in ch_name or "أفلام" in ch_name or "movies" in ch_name.lower()
-            else "series" if "دراما" in ch_name or "مسلسلات" in ch_name or "series" in ch_name.lower()
-            else "program"
-        )
+        program_type = item.get("programType") or channel_type_hint(ch_name)
         cast = item.get("cast") or title_to_cast.get(title, [])
         rating = item.get("rating") or "7.5"
 
@@ -634,14 +650,6 @@ def main():
         except Exception:
             pass
 
-    existing_programs = {}
-    programs_file = Path("data/programs.json")
-    if programs_file.exists():
-        try:
-            existing_programs = json.loads(programs_file.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-
     programs_catalog = {}
     minimized_schedules = []
 
@@ -684,7 +692,6 @@ def main():
             catalog_poster = (
                 real_poster(s.get("poster"))
                 or (real_poster(cache_item.get("poster")) if isinstance(cache_item, dict) else None)
-                or real_poster((existing_programs.get(title) or {}).get("poster"))
             )
             if catalog_poster:
                 meta["poster"] = catalog_poster
