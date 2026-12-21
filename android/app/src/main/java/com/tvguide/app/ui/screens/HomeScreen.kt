@@ -817,9 +817,9 @@ fun AllShowsTabView(
 
         val (todayStr, tomorrowStr) = remember {
             val cal = Calendar.getInstance()
-            val tStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(cal.time)
+            val tStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
             cal.add(Calendar.DAY_OF_MONTH, 1)
-            val tmrStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(cal.time)
+            val tmrStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
             tStr to tmrStr
         }
 
@@ -1186,9 +1186,9 @@ fun SearchResultsView(
 ) {
     val (todayStr, tomorrowStr) = remember {
         val cal = Calendar.getInstance()
-        val tStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(cal.time)
+        val tStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
         cal.add(Calendar.DAY_OF_MONTH, 1)
-        val tmrStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.getDefault()).format(cal.time)
+        val tmrStr = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(cal.time)
         tStr to tmrStr
     }
 

@@ -8,6 +8,7 @@ import com.tvguide.app.data.models.*
 import com.tvguide.app.util.ArabicSearchHelper
 import com.tvguide.app.util.TimezoneHelper
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -91,6 +92,31 @@ data class IndexedChannel(
 class TvGuideRepository(
     private val context: Context? = null,
 ) {
+    companion object {
+        private const val RELEASES_BASE = "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data"
+
+        @Volatile
+        private var instance: TvGuideRepository? = null
+
+        /**
+         * One repository (and one SQLite helper) per process, shared by the UI and the
+         * background worker, so they never write the database at the same time.
+         */
+        fun getInstance(context: Context): TvGuideRepository =
+            instance ?: synchronized(this) {
+                instance ?: TvGuideRepository(context.applicationContext).also { instance = it }
+            }
+
+        private val syncMutex = kotlinx.coroutines.sync.Mutex()
+
+        private val httpClient: okhttp3.OkHttpClient by lazy {
+            okhttp3.OkHttpClient.Builder()
+                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
+                .build()
+        }
+    }
+
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; coerceInputValues = true }
     val database: TvGuideDatabase? = context?.let { TvGuideDatabase(it) }
     val userSettings: com.tvguide.app.util.UserSettingsManager? = context?.let { com.tvguide.app.util.UserSettingsManager(it) }
@@ -106,7 +132,7 @@ class TvGuideRepository(
 
     private var isLoaded: Boolean = false
 
-    var liveUpdateUrl: String = "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/schedules.json"
+    var liveUpdateUrl: String = "$RELEASES_BASE/schedules.json"
 
     fun isPermanentlyDeletedChannel(id: Long, name: String?): Boolean {
         if (id in setOf(91L, 179L, 196L, 200L, 203L, 204L, 216L, 217L, 234L, 235L, 236L, 238L, 239L, 240L, 241L, 250L, 251L, 252L, 253L, 254L, 255L, 256L, 257L, 258L, 259L, 260L)) return true
@@ -533,8 +559,9 @@ class TvGuideRepository(
                             channelName = chName,
                             channelLogo = ch?.logoUrl,
                             poster = resolvedPoster,
-                            date = s.nearestDate,
+                            date = TimezoneHelper.shiftDate(s.nearestDate, s.nearestTime, timezoneOffset),
                             startTime = TimezoneHelper.adjustTime(s.nearestTime, timezoneOffset),
+                            startDatetime = "${s.nearestDate}T${s.nearestTime}:00",
                             endTime = null
                         )
                     )
@@ -586,7 +613,7 @@ class TvGuideRepository(
                     channelName = ch?.displayName ?: "قناة",
                     channelLogo = ch?.logoUrl,
                     poster = a.poster ?: show.poster,
-                    date = a.date,
+                    date = TimezoneHelper.shiftDate(a.date, a.startTime, timezoneOffset),
                     startTime = TimezoneHelper.adjustTime(a.startTime, timezoneOffset),
                     endTime = a.endTime?.let { TimezoneHelper.adjustTime(it, timezoneOffset) },
                     startDatetime = "${a.date}T${a.startTime}:00",
@@ -649,7 +676,7 @@ class TvGuideRepository(
                     channelName = ch?.displayName ?: "قناة",
                     channelLogo = ch?.logoUrl,
                     poster = a.poster?.takeIf { it.isNotBlank() && !it.startsWith("data:") } ?: ch?.logoUrl,
-                    date = a.date,
+                    date = TimezoneHelper.shiftDate(a.date, a.startTime, timezoneOffset),
                     startTime = TimezoneHelper.adjustTime(a.startTime, timezoneOffset),
                     endTime = a.endTime?.let { TimezoneHelper.adjustTime(it, timezoneOffset) },
                     startDatetime = "${a.date}T${a.startTime}:00",
@@ -692,8 +719,9 @@ class TvGuideRepository(
                                 contentId = s.id,
                                 title = s.title,
                                 channelName = s.nearestChannelName ?: "قناة",
-                                date = s.nearestDate,
+                                date = TimezoneHelper.shiftDate(s.nearestDate, s.nearestTime, timezoneOffset),
                                 startTime = TimezoneHelper.adjustTime(s.nearestTime, timezoneOffset),
+                                startDatetime = "${s.nearestDate}T${s.nearestTime}:00",
                                 endTime = null
                             )
                         )
@@ -730,20 +758,54 @@ class TvGuideRepository(
         getMovies(search = query, includePaid = includePaid, timezoneOffset = timezoneOffset)
     }
 
+    /**
+     * Downloads the published channel catalog and stores it in filesDir, where
+     * [ensureDataLoaded] prefers it over the bundled asset. New channels then show up
+     * without an app update. A broken or suspiciously small catalog is ignored.
+     */
+    private fun refreshChannelCatalog(client: okhttp3.OkHttpClient) {
+        val ctx = context ?: return
+        try {
+            val req = okhttp3.Request.Builder().url("$RELEASES_BASE/channels.json").build()
+            val text = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return
+                resp.body?.string()
+            } ?: return
+            val parsed = json.decodeFromString<List<Channel>>(text)
+            if (parsed.size < 50) {
+                android.util.Log.w("TvGuideSync", "Ignoring channel catalog with only ${parsed.size} channels")
+                return
+            }
+            val target = File(ctx.filesDir, "channels.json")
+            val tmp = File(ctx.filesDir, "channels.json.tmp")
+            tmp.writeText(text, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.delete()
+                tmp.renameTo(target)
+            }
+            isLoaded = false
+            ensureDataLoaded()
+        } catch (e: Throwable) {
+            android.util.Log.w("TvGuideSync", "Channel catalog refresh failed: ${e.message}")
+        }
+    }
+
     suspend fun syncLatestSchedulesOnline(force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
-        val db = database ?: return@withContext false
+        // The UI and the background worker may both ask for a sync; run one at a time.
+        syncMutex.withLock { syncLocked(force) }
+    }
+
+    private fun syncLocked(force: Boolean): Boolean {
+        val db = database ?: return false
         ensureDataLoaded()
         try {
-            val client = okhttp3.OkHttpClient.Builder()
-                .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(25, java.util.concurrent.TimeUnit.SECONDS)
-                .build()
+            val client = httpClient
 
-            val metaUrl = "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/metadata.json"
-            val metaReq = okhttp3.Request.Builder().url(metaUrl).build()
-            val metaResponse = client.newCall(metaReq).execute()
-            if (!metaResponse.isSuccessful) return@withContext false
-            val metaStr = metaResponse.body?.string() ?: return@withContext false
+            val metaReq = okhttp3.Request.Builder().url("$RELEASES_BASE/metadata.json").build()
+            val metaStr = client.newCall(metaReq).execute().use { metaResponse ->
+                if (!metaResponse.isSuccessful) return false
+                metaResponse.body?.string()
+            } ?: return false
             val remoteMeta = json.decodeFromString<RemoteMetadata>(metaStr)
 
             val localVersion = db.getLocalVersion()
@@ -760,10 +822,13 @@ class TvGuideRepository(
             val shouldSync = force || isExpiredOrEmpty || (remoteVersion > localVersion)
             if (!shouldSync && localVersion > 0) {
                 android.util.Log.i("TvGuideSync", "Local version $localVersion is up-to-date with remote $remoteVersion. No sync needed.")
-                return@withContext false
+                return false
             }
 
             android.util.Log.i("TvGuideSync", "Initiating sync: localVer=$localVersion, remoteVer=$remoteVersion, isExpired=$isExpiredOrEmpty, force=$force")
+
+            // Pick up new or changed channels before applying schedules that reference them.
+            refreshChannelCatalog(client)
 
             // 1. Try Incremental Delta if applicable and not expired
             val deltaInfo = remoteMeta.delta
@@ -779,7 +844,7 @@ class TvGuideRepository(
                                 val applied = db.applyDelta(deltaPayload, channelMap)
                                 if (applied) {
                                     android.util.Log.i("TvGuideSync", "Delta update applied successfully to version ${deltaPayload.version}!")
-                                    return@withContext true
+                                    return true
                                 }
                             }
                         }
@@ -800,7 +865,7 @@ class TvGuideRepository(
                             val fullSchedules = json.decodeFromString<List<RawScheduleItem>>(fullStr)
                             if (fullSchedules.isNotEmpty()) {
                                 // Fetch programs catalog for rich TMDB posters and descriptions
-                                val programsUrl = "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/programs.json"
+                                val programsUrl = "$RELEASES_BASE/programs.json"
                                 val programsMap = try {
                                     val progReq = okhttp3.Request.Builder().url(programsUrl).build()
                                     client.newCall(progReq).execute().use { pResp ->
@@ -823,7 +888,7 @@ class TvGuideRepository(
                                     channelsMap = channelMap
                                 )
                                 android.util.Log.i("TvGuideSync", "Successfully applied full schedule snapshot with ${fullSchedules.size} items (version $remoteVersion) and ${programsMap?.size ?: 0} programs!")
-                                return@withContext true
+                                return true
                             }
                         }
                     } else {
@@ -836,6 +901,6 @@ class TvGuideRepository(
         } catch (e: Throwable) {
             android.util.Log.w("TvGuideSync", "Sync completed with error: ${e.message}")
         }
-        return@withContext false
+        return false
     }
 }

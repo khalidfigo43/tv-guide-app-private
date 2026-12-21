@@ -47,9 +47,11 @@ data class TvGuideUiState(
 class TvGuideViewModel(application: Application) : AndroidViewModel(application) {
 
     private val userSettings = com.tvguide.app.util.UserSettingsManager(application.applicationContext)
-    private val repository = TvGuideRepository(context = application.applicationContext)
+    private val repository = TvGuideRepository.getInstance(application.applicationContext)
     private val _uiState = MutableStateFlow(
         TvGuideUiState(
+            selectedTimezone = userSettings.getTimezone(),
+            showPaidChannels = userSettings.getShowPaidChannels(),
             categoryOrder = userSettings.getCategoryOrder(),
             favoriteChannelIds = userSettings.getFavoriteChannels(),
             hiddenChannelIds = userSettings.getHiddenChannels()
@@ -153,6 +155,28 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * Re-reads only the time-sensitive lists ("now" and "next") from the local DB.
+     * Called every minute while the app is visible so ended shows drop off.
+     */
+    fun refreshLiveLists() {
+        if (_uiState.value.isLoading) return
+        viewModelScope.launch {
+            try {
+                val includePaid = _uiState.value.showPaidChannels
+                val offset = getCurrentOffset()
+                val nowRes = repository.getNowAiring(includePaid = includePaid, timezoneOffset = offset)
+                val nextRes = repository.getNextAiring(includePaid = includePaid, timezoneOffset = offset)
+                _uiState.value = _uiState.value.copy(
+                    nowAiring = nowRes.getOrDefault(_uiState.value.nowAiring),
+                    nextAiring = nextRes.getOrDefault(_uiState.value.nextAiring)
+                )
+            } catch (e: Throwable) {
+                android.util.Log.w("TvGuideViewModel", "refreshLiveLists error: ${e.message}")
+            }
+        }
+    }
+
     fun refreshSchedules(onComplete: (Boolean) -> Unit = {}) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isRefreshing = true)
@@ -169,6 +193,7 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun setTimezone(timezone: AppCountryTimezone) {
+        userSettings.setTimezone(timezone)
         _uiState.value = _uiState.value.copy(selectedTimezone = timezone)
         loadData()
         if (_uiState.value.searchQuery.isNotBlank()) {
@@ -177,6 +202,7 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun togglePaidChannels(show: Boolean) {
+        userSettings.setShowPaidChannels(show)
         _uiState.value = _uiState.value.copy(showPaidChannels = show)
         loadData()
         if (_uiState.value.searchQuery.isNotBlank()) {

@@ -22,4 +22,39 @@ class TimezoneHelperTest {
     fun cairoHasZeroOffset() {
         assertEquals(0, TimezoneHelper.offsetFromBaseHours(TimeZone.getTimeZone("Africa/Cairo"), winter))
     }
+
+    @Test
+    fun shiftDateMovesToNextDayAfterMidnight() {
+        // 23:30 Cairo shown in Riyadh (+1) is 00:30 the next day
+        assertEquals("2026-12-23", TimezoneHelper.shiftDate("2026-12-22", "23:30", 1))
+    }
+
+    @Test
+    fun shiftDateMovesToPreviousDayBeforeMidnight() {
+        // 00:30 Cairo shown in Algiers (-1) is 23:30 the previous day, also across months
+        assertEquals("2026-11-30", TimezoneHelper.shiftDate("2026-12-01", "00:30", -1))
+    }
+
+    @Test
+    fun shiftDateKeepsDateWithinSameDay() {
+        assertEquals("2026-12-22", TimezoneHelper.shiftDate("2026-12-22", "20:00", 1))
+        assertEquals("2026-12-22", TimezoneHelper.shiftDate("2026-12-22", "20:00", 0))
+    }
+
+    @Test
+    fun adjustTimeUsesAsciiDigits() {
+        val saved = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale("ar", "EG"))
+            assertEquals("21:05", TimezoneHelper.adjustTime("20:05", 1))
+        } finally {
+            java.util.Locale.setDefault(saved)
+        }
+    }
+
+    @Test
+    fun baseDatetimeAcceptsMinutesOrSeconds() {
+        assertEquals(winter, TimezoneHelper.baseDatetimeToMillis("2026-12-22T20:00:00"))
+        assertEquals(winter, TimezoneHelper.baseDatetimeToMillis("2026-12-22T20:00"))
+    }
 }

@@ -127,9 +127,50 @@ object TimezoneHelper {
             var adjustedH = (h + offsetHours) % 24
             if (adjustedH < 0) adjustedH += 24
 
-            String.format("%02d:%02d", adjustedH, m)
+            // Locale.US keeps ASCII digits on Arabic-language phones.
+            String.format(Locale.US, "%02d:%02d", adjustedH, m)
         } catch (e: Exception) {
             timeStr
+        }
+    }
+
+    /**
+     * Date of a Cairo [date] + [timeStr] after shifting by [offsetHours]; moves to the
+     * previous/next day when the shifted time crosses midnight. Returns [date] unchanged
+     * when the input cannot be parsed.
+     */
+    fun shiftDate(date: String?, timeStr: String?, offsetHours: Int): String {
+        if (date.isNullOrBlank()) return date ?: ""
+        if (offsetHours == 0 || timeStr.isNullOrBlank()) return date
+        return try {
+            val parts = timeStr.trim().split(":")
+            val minutes = (parts[0].toInt() * 60) + parts.getOrElse(1) { "0" }.toInt() + offsetHours * 60
+            val dayDelta = Math.floorDiv(minutes, 24 * 60)
+            if (dayDelta == 0) return date
+            val fmt = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+            val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("UTC"))
+            cal.time = fmt.parse(date) ?: return date
+            cal.add(java.util.Calendar.DAY_OF_MONTH, dayDelta)
+            fmt.format(cal.time)
+        } catch (e: Exception) {
+            date
+        }
+    }
+
+    /** Epoch millis of a Cairo "yyyy-MM-ddTHH:mm[:ss]" datetime, or null. */
+    fun baseDatetimeToMillis(datetime: String?): Long? {
+        if (datetime.isNullOrBlank()) return null
+        val pattern = if (datetime.length > 16) "yyyy-MM-dd'T'HH:mm:ss" else "yyyy-MM-dd'T'HH:mm"
+        return try {
+            java.text.SimpleDateFormat(pattern, Locale.US).apply {
+                timeZone = BASE_TZ
+                isLenient = false
+            }.parse(datetime)?.time
+        } catch (e: Exception) {
+            null
         }
     }
 }

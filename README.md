@@ -32,10 +32,14 @@ Never commit keys. Provide them like this:
   RELEASE_STORE_PASSWORD=...
   RELEASE_KEY_ALIAS=...
   RELEASE_KEY_PASSWORD=...
+  ADMOB_APP_ID=...                      # optional: all three turn ads on in release
+  ADMOB_BANNER_ID=...
+  ADMOB_INTERSTITIAL_ID=...
   ```
-- GitHub Actions secrets: `TMDB_ACCESS_TOKEN`, `TMDB_API_KEY`, `RELEASES_TOKEN`, and for signed releases `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`.
+- GitHub Actions secrets: `TMDB_ACCESS_TOKEN`, `TMDB_API_KEY`, `RELEASES_TOKEN`, and for signed releases `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`; optional `ADMOB_APP_ID`, `ADMOB_BANNER_ID`, `ADMOB_INTERSTITIAL_ID`.
 
 Without a release keystore, the release build is signed with the debug key and Gradle prints a warning.
+Without AdMob IDs, ads stay off; debug builds always use Google's test IDs.
 
 ## Common tasks
 
@@ -66,6 +70,12 @@ cd android && ./gradlew assembleRelease
 4. Upload the APK to the `tv-guide-releases` GitHub release, then publish `version.json`.
 
 The app refuses to install a downloaded update whose SHA-256 does not match `version.json`.
+
+## How the app gets fresh data
+
+- On launch, every 12 hours in the background (WorkManager), and on manual refresh, the app reads `metadata.json` from the releases repo.
+- If a newer version exists it downloads `channels.json` (stored in app files, so new channels need no app update), then applies a delta or the full `schedules.json` snapshot.
+- "Now" and "next" lists refresh every minute while the app is visible.
 
 ## Automation
 

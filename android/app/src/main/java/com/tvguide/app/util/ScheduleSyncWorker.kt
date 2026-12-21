@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 class ScheduleSyncWorker(appContext: Context, params: WorkerParameters) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result = try {
-        TvGuideRepository(context = applicationContext).syncLatestSchedulesOnline(force = false)
+        TvGuideRepository.getInstance(applicationContext).syncLatestSchedulesOnline(force = false)
         Result.success()
     } catch (e: Exception) {
         android.util.Log.w("ScheduleSyncWorker", "Background sync failed: ${e.message}")

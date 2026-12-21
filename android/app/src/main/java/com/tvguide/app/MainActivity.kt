@@ -12,6 +12,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import coil.Coil
 import coil.ImageLoader
@@ -66,6 +67,18 @@ class MainActivity : ComponentActivity() {
                     val scope = rememberCoroutineScope()
                     val viewModel: TvGuideViewModel = viewModel()
                     val uiState by viewModel.uiState.collectAsState()
+
+                    // Keep "now" / "next" current while the app is visible: refresh on
+                    // return to the app and then at every minute boundary.
+                    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                    LaunchedEffect(lifecycleOwner) {
+                        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+                            while (true) {
+                                viewModel.refreshLiveLists()
+                                kotlinx.coroutines.delay(60_000L - (System.currentTimeMillis() % 60_000L))
+                            }
+                        }
+                    }
 
                     // Onboarding State
                     var showOnboarding by remember {

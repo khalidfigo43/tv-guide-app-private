@@ -28,7 +28,19 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         buildConfigField("String", "TMDB_API_KEY", "\"${secret("TMDB_API_KEY")}\"")
+
+        // AdMob: Google's official test IDs by default; ads stay off unless real IDs are set.
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        buildConfigField("boolean", "ADS_ENABLED", "false")
+        buildConfigField("String", "ADMOB_BANNER_ID", "\"ca-app-pub-3940256099942544/6300978111\"")
+        buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"ca-app-pub-3940256099942544/1033173712\"")
     }
+
+    // Real AdMob IDs (ADMOB_APP_ID, ADMOB_BANNER_ID, ADMOB_INTERSTITIAL_ID) turn ads on in release only.
+    val admobAppId = secret("ADMOB_APP_ID")
+    val admobBannerId = secret("ADMOB_BANNER_ID")
+    val admobInterstitialId = secret("ADMOB_INTERSTITIAL_ID")
+    val hasAdmob = admobAppId.isNotEmpty() && admobBannerId.isNotEmpty() && admobInterstitialId.isNotEmpty()
 
     // Release signing. Provide RELEASE_STORE_FILE, RELEASE_STORE_PASSWORD,
     // RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD in local.properties or env.
@@ -48,6 +60,12 @@ android {
 
     buildTypes {
         release {
+            if (hasAdmob) {
+                manifestPlaceholders["admobAppId"] = admobAppId
+                buildConfigField("boolean", "ADS_ENABLED", "true")
+                buildConfigField("String", "ADMOB_BANNER_ID", "\"$admobBannerId\"")
+                buildConfigField("String", "ADMOB_INTERSTITIAL_ID", "\"$admobInterstitialId\"")
+            }
             isMinifyEnabled = true
             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else {
                 logger.warn("WARNING: release keystore not configured; signing release with DEBUG key.")

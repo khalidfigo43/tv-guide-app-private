@@ -14,12 +14,11 @@ import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback
 object AdMobHelper {
     private const val TAG = "AdMobHelper"
 
-    // Master Switch to toggle Ads (Set to true when AdMob account is ready)
-    const val ENABLE_ADS = false
+    // On only in release builds configured with real AdMob IDs (see app/build.gradle.kts).
+    val ENABLE_ADS: Boolean = com.tvguide.app.BuildConfig.ADS_ENABLED
 
-    // Official Google Test Ad Unit IDs (replace with your production IDs in release)
-    const val BANNER_AD_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
-    const val INTERSTITIAL_AD_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
+    val BANNER_AD_UNIT_ID: String = com.tvguide.app.BuildConfig.ADMOB_BANNER_ID
+    val INTERSTITIAL_AD_UNIT_ID: String = com.tvguide.app.BuildConfig.ADMOB_INTERSTITIAL_ID
 
     private var interstitialAd: InterstitialAd? = null
     private var isAdLoading = false

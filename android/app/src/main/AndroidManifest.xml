@@ -23,10 +23,10 @@
         android:usesCleartextTraffic="false"
         tools:targetApi="35">
         
-        <!-- Google AdMob Application ID (Official Google Test App ID) -->
+        <!-- Google AdMob Application ID (set from build config; test ID by default) -->
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
-            android:value="ca-app-pub-3940256099942544~3347511713"/>
+            android:value="${admobAppId}"/>
 
         <!-- FileProvider for In-App APK Updates -->
         <provider

@@ -16,7 +16,6 @@ import androidx.core.content.ContextCompat
 import com.tvguide.app.MainActivity
 import com.tvguide.app.data.models.Airing
 import org.json.JSONObject
-import java.text.SimpleDateFormat
 import java.util.*
 
 class ReminderReceiver : BroadcastReceiver() {
@@ -84,9 +83,6 @@ object ReminderManager {
     private const val PREFS_NAME = "tv_guide_reminders_prefs"
     private const val KEY_PREFIX = "remv2_"
 
-    /** Schedule data is stored in Cairo local time (see TimezoneHelper). */
-    private val BASE_TZ: TimeZone get() = TimezoneHelper.BASE_TZ
-
     private val OFFSETS = listOf(
         1 to 60 * 60 * 1000L,
         2 to 10 * 60 * 1000L,
@@ -111,15 +107,9 @@ object ReminderManager {
     fun isReminderSet(context: Context, airing: Airing): Boolean =
         prefs(context).contains(KEY_PREFIX + keyFor(airing))
 
-    /** Parses "yyyy-MM-ddTHH:mm:ss" in base time into epoch millis. */
-    internal fun parseBaseDatetime(startDatetime: String): Long? = try {
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply {
-            timeZone = BASE_TZ
-            isLenient = false
-        }.parse(startDatetime)?.time
-    } catch (_: Exception) {
-        null
-    }
+    /** Parses "yyyy-MM-ddTHH:mm:ss" in base (Cairo) time into epoch millis. */
+    internal fun parseBaseDatetime(startDatetime: String): Long? =
+        TimezoneHelper.baseDatetimeToMillis(startDatetime)
 
     /** Stable, collision-resistant PendingIntent request code per (reminder, offset). */
     internal fun requestCode(key: String, offsetType: Int): Int = (key.hashCode() * 31) + offsetType
