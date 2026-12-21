@@ -28,17 +28,16 @@ if metadata_path.exists():
     except Exception:
         pass
 
+# Scheduled runs: GitHub cron is often delayed by hours, so instead of a narrow
+# midnight window we accept any scheduled tick that has not yet produced today's
+# (Cairo date) dataset. The workflow fires several times a day as retries.
 should_run = "true"
 if trigger_event == "schedule":
     if already_ran_today:
         print(f"[Wf] Sync already executed successfully today ({cairo_now.strftime('%Y-%m-%d')}). Skipping duplicate run.")
         should_run = "false"
-    elif cairo_now.hour in (0, 1, 2):
-        print(f"[+] Africa/Cairo hour is {cairo_now.hour} (within 00:00-02:59 window). Proceeding with scheduled sync.")
-        should_run = "true"
     else:
-        print(f"[Wf] Africa/Cairo hour is {cairo_now.hour} (outside midnight window). Skipping scheduled trigger.")
-        should_run = "false"
+        print(f"[+] No dataset for Cairo date {cairo_now.strftime('%Y-%m-%d')} yet (hour {cairo_now.hour}). Proceeding.")
 else:
     print(f"[+] Trigger event is '{trigger_event}'. Proceeding immediately.")
 

@@ -1,1 +1,9 @@
-TMDB_ACCESS_TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiIzNzBjNjJiNGVkNmM0Y2MwNmU3M2UxMDU4NjhmNGZkNSIsIm5iZiI6MTc4Nzk3NDc2OC43NDMsInN1YiI6IjZhOTI1NDcwMzkwYTM1N2NiMzhlNjc4NSIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.JFM-hmKGAcvYdkIehiU3dJWSRM_cotX7nj3FYO29iNI"
+"""Runtime configuration.
+
+Secrets are read from environment variables, never hard-coded.
+Set TMDB_ACCESS_TOKEN in your shell, in a local .env file you export,
+or as a GitHub Actions secret.
+"""
+import os
+
+TMDB_ACCESS_TOKEN = os.getenv("TMDB_ACCESS_TOKEN", "")

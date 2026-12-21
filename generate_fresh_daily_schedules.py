@@ -201,7 +201,15 @@ def merge_and_upsert_schedules(
         n = str(name).lower()
         return any(k in n for k in DELETED_KEYWORDS)
 
-    # Identify channel-dates covered by authoritative ElCinema Cairo broadcasts
+    # Channel-dates covered by fresh data from any collector. Fresh data is
+    # authoritative for those days, so old slots for them are dropped instead of
+    # lingering next to re-timed entries (e.g. after a time zone fix).
+    fresh_channel_dates = set(
+        (it.get("channelId"), it.get("date"))
+        for it in fresh_items
+        if it.get("channelId") and it.get("date")
+    )
+    # Channel-dates covered by authoritative ElCinema Cairo broadcasts (Rotana yields to these)
     elcinema_channel_dates = set(
         (it.get("channelId"), it.get("date"))
         for it in fresh_items
@@ -241,9 +249,9 @@ def merge_and_upsert_schedules(
             stats["pruned_past"] += 1
             continue
 
-        # If this channel-date is now covered by fresh ElCinema, don't keep old unaligned items
+        # If this channel-date is covered by fresh data, don't keep old unaligned items
         ch_id = s.get("channelId")
-        if (ch_id, item_date) in elcinema_channel_dates:
+        if (ch_id, item_date) in fresh_channel_dates:
             continue
 
         key = normalize_schedule_key(s)
@@ -407,6 +415,27 @@ def merge_and_upsert_schedules(
     return result_list, stats
 
 
+def drop_unknown_channels(
+    schedules: List[Dict[str, Any]], catalog_by_id: Dict[Any, Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Removes broadcasts whose channel is missing from the catalog (the app cannot show them)."""
+    kept = [s for s in schedules if s.get("channelId") in catalog_by_id]
+    if len(kept) != len(schedules):
+        unknown_ids = sorted({s.get("channelId") for s in schedules if s.get("channelId") not in catalog_by_id}, key=str)
+        print(f"[!] Dropping {len(schedules) - len(kept)} broadcasts for {len(unknown_ids)} channels missing from catalog: {unknown_ids}")
+    return kept
+
+
+def dedupe_slots(schedules: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keeps one broadcast per (channelId, date, startTime); the last one wins (freshest)."""
+    deduped: Dict[Tuple[Any, Any, Any], Dict[str, Any]] = {}
+    for s in schedules:
+        deduped[(s.get("channelId"), s.get("date"), s.get("startTime"))] = s
+    if len(deduped) != len(schedules):
+        print(f"[*] Removed {len(schedules) - len(deduped)} duplicate broadcast slots before validation")
+    return list(deduped.values())
+
+
 def validate_schedules(
     schedules: List[Dict[str, Any]],
     baseline_count: int,
@@ -497,7 +526,11 @@ def main():
     start_time = time.time()
     today_str = get_cairo_today()
     utc_now_iso = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-    cairo_now_iso = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    try:
+        import zoneinfo
+        cairo_now_iso = datetime.now(zoneinfo.ZoneInfo("Africa/Cairo")).strftime("%Y-%m-%d %H:%M:%S")
+    except Exception:
+        cairo_now_iso = (datetime.utcnow() + timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
 
     print("=" * 80)
     print("TV GUIDE - PRODUCTION MULTI-SOURCE PIPELINE & DYNAMIC MERGE ENGINE")
@@ -523,6 +556,10 @@ def main():
         today_str=today_str,
         catalog_by_id=catalog_by_id
     )
+
+    # 5a. Drop broadcasts the app cannot show, and exact duplicate slots
+    merged_schedules = drop_unknown_channels(merged_schedules, catalog_by_id)
+    merged_schedules = dedupe_slots(merged_schedules)
 
     # 5. Validate
     validation_res = validate_schedules(
@@ -741,8 +778,7 @@ def main():
     (data_dir / "channels.json").write_text(channels_content, encoding="utf-8")
     (data_dir / "schedules_prev.json").write_text(json_content, encoding="utf-8")
 
-    (assets_dir / "schedules.json").write_text(json_content, encoding="utf-8")
-    (assets_dir / "programs.json").write_text(programs_content, encoding="utf-8")
+    # schedules/programs ship inside tvguide_preloaded.db; app fetches fresh data online.
     (assets_dir / "metadata.json").write_text(meta_content, encoding="utf-8")
     (assets_dir / "channels.json").write_text(channels_content, encoding="utf-8")
 
@@ -753,7 +789,7 @@ def main():
     print(f"Total Broadcasts   : {len(merged_schedules):,}")
     print(f"Channels with Data : {channels_count}")
     print(f"Date Range         : {metadata['dateRange']['min']} -> {metadata['dateRange']['max']} ({metadata['dateRange']['totalDays']} days)")
-    print(f"Saved Files        : data/schedules.json, data/metadata.json, assets/schedules.json")
+    print(f"Saved Files        : data/schedules.json, data/metadata.json, assets/metadata.json")
 
     # Output GitHub Actions summary markdown if GITHUB_STEP_SUMMARY is set
     step_summary_path = os.getenv("GITHUB_STEP_SUMMARY")

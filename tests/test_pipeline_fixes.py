@@ -1,0 +1,57 @@
+import unittest
+
+from classifier.content_classifier import generate_stable_program_id
+from collectors.timeutil import epoch_ms_to_cairo
+from generate_fresh_daily_schedules import dedupe_slots, drop_unknown_channels, merge_and_upsert_schedules
+
+
+class ProgramIdTest(unittest.TestCase):
+    def test_existing_id_is_not_prefixed_again(self):
+        self.assertEqual(generate_stable_program_id("x", source_id="prog_abc123"), "prog_abc123")
+
+    def test_repeated_prefixes_collapse(self):
+        self.assertEqual(generate_stable_program_id("x", source_id="prog_prog_prog_abc123"), "prog_abc123")
+
+    def test_is_stable_across_runs(self):
+        first = generate_stable_program_id("فيلم الناظر", source_id="abc123")
+        self.assertEqual(generate_stable_program_id("فيلم الناظر", source_id=first), first)
+
+
+class CairoTimeTest(unittest.TestCase):
+    def test_winter_is_utc_plus_2(self):
+        # 2026-12-22 18:00 UTC
+        self.assertEqual(epoch_ms_to_cairo(1797962400000).strftime("%Y-%m-%d %H:%M"), "2026-12-22 20:00")
+
+    def test_summer_is_utc_plus_3(self):
+        # 2026-07-22 16:00 UTC
+        self.assertEqual(epoch_ms_to_cairo(1784736000000).strftime("%Y-%m-%d %H:%M"), "2026-07-22 19:00")
+
+
+class MergeTest(unittest.TestCase):
+    catalog = {1: {"id": 1, "name_ar": "قناة", "logo_url": ""}}
+
+    def test_fresh_day_replaces_old_slots_for_that_channel_date(self):
+        existing = [{"channelId": 1, "channelName": "قناة", "date": "2026-12-22", "startTime": "21:00", "title": "A"}]
+        fresh = [{"channelId": 1, "channelName": "قناة", "date": "2026-12-22", "startTime": "20:00", "title": "A",
+                  "source": "osn_official_api"}]
+        merged, _ = merge_and_upsert_schedules(existing, fresh, "2026-12-21", self.catalog)
+        self.assertEqual([m["startTime"] for m in merged if m["date"] == "2026-12-22"], ["20:00"])
+
+    def test_old_slots_on_other_days_are_kept(self):
+        existing = [{"channelId": 1, "channelName": "قناة", "date": "2026-12-23", "startTime": "21:00", "title": "B"}]
+        fresh = [{"channelId": 1, "channelName": "قناة", "date": "2026-12-22", "startTime": "20:00", "title": "A",
+                  "source": "osn_official_api"}]
+        merged, _ = merge_and_upsert_schedules(existing, fresh, "2026-12-21", self.catalog)
+        self.assertEqual(sorted(m["date"] for m in merged), ["2026-12-22", "2026-12-23"])
+
+    def test_unknown_channels_are_dropped(self):
+        kept = drop_unknown_channels([{"channelId": 1}, {"channelId": 999}], self.catalog)
+        self.assertEqual(kept, [{"channelId": 1}])
+
+    def test_dedupe_keeps_last(self):
+        rows = [{"channelId": 1, "date": "d", "startTime": "t", "v": 1}, {"channelId": 1, "date": "d", "startTime": "t", "v": 2}]
+        self.assertEqual(dedupe_slots(rows), [rows[1]])
+
+
+if __name__ == "__main__":
+    unittest.main()
