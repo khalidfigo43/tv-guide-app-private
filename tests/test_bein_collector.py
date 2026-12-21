@@ -54,3 +54,15 @@ class BeinParserTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PaidChannelTest(unittest.TestCase):
+    def test_subscription_networks_are_paid(self):
+        from collectors.channels_catalog import ALL_CHANNELS_CATALOG, is_paid_channel
+        by_id = {c["id"]: c for c in ALL_CHANNELS_CATALOG}
+        for cid in (118, 119, 120, 123, 127, 128, 57, 62, 165, 247):
+            self.assertTrue(by_id[cid]["is_paid"], cid)
+        for cid in (10, 16, 29, 85, 109):
+            self.assertFalse(by_id[cid]["is_paid"], cid)
+        self.assertTrue(is_paid_channel({"name_en": "beIN Series 2"}))
+        self.assertFalse(is_paid_channel({"name_en": "Smart TV", "name_ar": "سمارت"}))

@@ -4561,3 +4561,35 @@ ALL_CHANNELS_CATALOG = [
         'classificationSource': 'MANUAL_VERIFIED',
     },
 ]
+
+
+# Subscription networks. Any channel whose name matches is paid, whatever
+# its entry above says, so new or hand-edited entries cannot leak into the
+# free list.
+import re as _re
+
+_PAID_NETWORK_RE = _re.compile(
+    r"\bbein\b|بي\s?[اإ]ن"
+    r"|\bosn(tv)?\b|أو\s?[إٍ]*س\s?[إا]ن|ياهلا|يا هلا"
+    r"|\bstar (movies|action|world)\b|ستار (موفيز|أكشن|اكشن|وورلد)"
+    r"|\bart (aflam|hekayat|cinema)\b|^art\b"
+    r"|\balfa\b|ألفا|الفا"
+    r"|mbc\s?\+|\+\s?mbc|دراما\s?\+"
+    r"|showcase|mezze|iqiyi",
+    _re.IGNORECASE,
+)
+
+
+def is_paid_channel(channel):
+    """True when the channel belongs to a subscription network."""
+    if channel.get("is_paid") or channel.get("is_encrypted"):
+        return True
+    names = " | ".join(
+        str(channel.get(k) or "") for k in ("name", "name_en", "name_ar", "displayName")
+    )
+    return any(_PAID_NETWORK_RE.search(part.strip()) for part in names.split("|"))
+
+
+for _ch in ALL_CHANNELS_CATALOG:
+    if is_paid_channel(_ch):
+        _ch["is_paid"] = True

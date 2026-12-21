@@ -387,7 +387,7 @@ def merge_and_upsert_schedules(
         ch_info = catalog_by_id.get(ch_id, {})
         ch_name = item.get("channelName") or ch_info.get("name_ar") or f"Channel {ch_id}"
         ch_logo = item.get("channelLogo") or ch_info.get("logo_url")
-        is_paid = item.get("is_paid", ch_info.get("is_paid", False))
+        is_paid = bool(item.get("is_paid")) or bool(ch_info.get("is_paid"))
         title = item.get("title", "").strip()
 
         poster = real_poster(item.get("poster")) or title_to_poster.get(title) or ch_logo
