@@ -35,6 +35,10 @@ class PosterResolverTest {
     fun searchableTitle_skipsGenericAndStripsRepeat() {
         assertNull(PosterResolver.searchableTitle("نشرة الأخبار"))
         assertNull(PosterResolver.searchableTitle("موجز الأخبار"))
+        listOf("فيلم عربي", "وثائقي", "فيلم وثائقي", "الحلقة 23", "فقرة غنائية").forEach {
+            assertNull(it, PosterResolver.searchableTitle(it))
+        }
+        assertEquals("عربي أنا", PosterResolver.searchableTitle("فيلم عربي أنا"))
         assertEquals("كلينيك", PosterResolver.searchableTitle("كلينيك - إعادة"))
         assertEquals("الاختيار", PosterResolver.searchableTitle("مسلسل الاختيار"))
     }

@@ -74,13 +74,15 @@ object PosterResolver {
         "^(?:نشر[ةه]|موجز|اخبار|أخبار|الأخبار|الاخبار|عناوين|حصاد|تغطي[ةه]|بث مباشر|مباشر|فاصل|قرآن|القرآن|اذان|أذان|news|bulletin|headlines|live)",
         RegexOption.IGNORE_CASE
     )
+    // A kind of programme or an episode number on its own ("فيلم عربي", "الحلقة 23").
+    private val GENERIC_NAME = Regex("^(?:(?:ال)?حلقة\\s*\\d+|عربي|عربية|أجنبي|اجنبي|أجنبية|هندي|تركي|وثائقي|وثائقية|كوميدي|قصير|دراما|عادي|ديني|دينية|غنائي|غنائية|تلفزيوني|متنوع|متنوعة|منوعات|كرتون|فقرة غنائية|فترة دينية)$")
     private val REPEAT_SUFFIX = Regex("\\s*[-–(\\[]\\s*(?:إعاد[ةه]|اعاد[ةه]|repeat|rerun)\\s*[)\\]]?\\s*$", RegexOption.IGNORE_CASE)
 
     internal fun searchableTitle(title: String): String? {
         var t = title.replace(REPEAT_SUFFIX, "").trim()
         t = t.replace(Regex("^(?:مسلسل|فيلم|برنامج|مسرحية|عرض|سهرة)\\s+"), "").trim()
         if (t.length < 3) return null
-        if (GENERIC_TITLE.containsMatchIn(t)) return null
+        if (GENERIC_TITLE.containsMatchIn(t) || GENERIC_NAME.matches(t)) return null
         return t
     }
 

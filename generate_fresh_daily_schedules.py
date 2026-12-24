@@ -45,6 +45,20 @@ def real_poster(url: Any) -> Any:
     return u
 
 
+# Titles that name a kind of programme or an episode number, not a particular show. Many
+# unrelated airings share them, so a poster found by title would be the wrong one.
+_GENERIC_TITLE = re.compile(
+    r"^(?:(?:ال)?حلقة\s*\d+"
+    r"|(?:(?:ال)?(?:فيلم|أفلام|افلام|برنامج|برامج|مسلسل|فقرة|فترة|سهرة)\s+)?"
+    r"(?:عربي|عربية|أجنبي|اجنبي|أجنبية|هندي|تركي|وثائقي|وثائقية|كوميدي|قصير|دراما|عادي|ديني|دينية|غنائي|غنائية|تلفزيوني|متنوع|متنوعة|منوعات|كرتون)"
+    r"|(?:نشرة\s+|موجز\s+)?(?:ال)?(?:أخبار|اخبار))$"
+)
+
+
+def is_generic_title(title: Any) -> bool:
+    return bool(_GENERIC_TITLE.match(re.sub(r"\s+", " ", str(title or "")).strip()))
+
+
 # Collectors that read a broadcaster's own schedule; they win over third-party sources.
 OWNER_SOURCES = ("shahid", "bein")
 
@@ -382,7 +396,7 @@ def merge_and_upsert_schedules(
     for it in fresh_items:
         t = (it.get("title") or "").strip()
         fresh_poster = real_poster(it.get("poster"))
-        if t and fresh_poster and t not in title_to_poster:
+        if t and fresh_poster and t not in title_to_poster and not is_generic_title(t):
             title_to_poster[t] = fresh_poster
 
     merged_map: Dict[Tuple[Any, str, str], Dict[str, Any]] = {}
@@ -867,7 +881,7 @@ def main():
                 real_poster(s.get("poster"))
                 or (real_poster(cache_item.get("poster")) if isinstance(cache_item, dict) else None)
             )
-            if catalog_poster:
+            if catalog_poster and not is_generic_title(title):
                 meta["poster"] = catalog_poster
             if s.get("overview"):
                 meta["overview"] = s.get("overview")
