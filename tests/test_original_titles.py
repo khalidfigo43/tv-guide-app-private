@@ -48,6 +48,8 @@ class OriginalTitlesTest(unittest.TestCase):
     def test_clean_english(self):
         self.assertEqual(clean_english("Shaun The Sheep Season 7 Episode 1"), "Shaun The Sheep")
         self.assertEqual(clean_english("North Star (S1)"), "North Star")
+        self.assertEqual(clean_english("Shark Tank S18 | E2"), "Shark Tank")
+        self.assertEqual(clean_english("The Open Road - The Open Road"), "The Open Road")
 
 
 if __name__ == "__main__":

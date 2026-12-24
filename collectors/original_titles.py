@@ -66,6 +66,8 @@ def is_spelling_of(arabic: str, latin: str) -> bool:
 def clean_english(title: Any) -> str:
     t = re.sub(r"\s+", " ", str(title or "")).strip()
     t = re.sub(r"\s+Season\s*\d+(?:\s*,?\s*Episode\s*\d+)?\s*$", "", t, flags=re.IGNORECASE)
+    t = re.sub(r"\s+S\d+(?:\s*\|\s*E\d+)?\s*$|\s+E\d+\s*$", "", t)  # beIN: "Shark Tank S18 | E2"
+    t = re.sub(r"^(.{4,}) - \1$", r"\1", t)
     t = re.sub(r"(?:\s*\((?:S\s*\d+|\d{4})\))+\s*$", "", t)
     t = t.replace("Fianc?", "Fiancé")  # OSN loses the accent
     return re.sub(r"\s+Repeat\s*$", "", t).strip()
