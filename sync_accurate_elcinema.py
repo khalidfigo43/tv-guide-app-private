@@ -270,6 +270,7 @@ def run_collector(max_workers: int = 8) -> dict:
                             "channelId": ch_id,
                             "channelName": ch_name,
                             "date": it["date"],
+                            "cairoDate": it["cairoDate"],
                             "startTime": it["startTime"],
                             "endTime": it["endTime"],
                             "endDate": it["endDate"],
