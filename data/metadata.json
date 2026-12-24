@@ -1,8 +1,8 @@
 {
-  "version": 137,
-  "previousVersion": 136,
-  "generatedAt": "2026-12-24 22:41:11",
-  "generatedAtUtc": "2026-12-24T20:41:11Z",
+  "version": 138,
+  "previousVersion": 137,
+  "generatedAt": "2026-12-24 22:45:49",
+  "generatedAtUtc": "2026-12-24T20:45:49Z",
   "timezone": "Africa/Cairo",
   "dateRange": {
     "min": "2026-12-21",
@@ -13,19 +13,19 @@
   "broadcastsCount": 33816,
   "uniqueProgramsCount": 8142,
   "delta": {
-    "availableFrom": 136,
-    "filename": "delta_136_to_137.json",
-    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_136_to_137.json",
-    "addedCount": 6519,
-    "updatedCount": 2794,
-    "deletedCount": 3875
+    "availableFrom": 137,
+    "filename": "delta_137_to_138.json",
+    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_137_to_138.json",
+    "addedCount": 0,
+    "updatedCount": 10,
+    "deletedCount": 0
   },
   "mergeStats": {
-    "existing_input": 31172,
+    "existing_input": 33816,
     "fresh_input": 34347,
     "updated": 77,
     "inserted": 27367,
-    "retained_future": 9834,
+    "retained_future": 9829,
     "pruned_past": 0
   },
   "collectors": {
