@@ -31,3 +31,8 @@ build_output/
 github-recovery-codes.txt
 *.txt
 
+
+# Signing keys
+*.jks
+*.keystore
+*.p12
