@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collectors.align import find_offset, shift
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
 from collectors.timeutil import CAIRO_TZ, cairo_now
+from collectors.titles import clean_titles, is_unnamed
 
 
 _CHANNEL_LOGOS = {
@@ -45,18 +46,26 @@ def real_poster(url: Any) -> Any:
     return u
 
 
-# Titles that name a kind of programme or an episode number, not a particular show. Many
-# unrelated airings share them, so a poster found by title would be the wrong one.
-_GENERIC_TITLE = re.compile(
-    r"^(?:(?:ال)?حلقة\s*\d+"
-    r"|(?:(?:ال)?(?:فيلم|أفلام|افلام|برنامج|برامج|مسلسل|فقرة|فترة|سهرة)\s+)?"
-    r"(?:عربي|عربية|أجنبي|اجنبي|أجنبية|هندي|تركي|وثائقي|وثائقية|كوميدي|قصير|دراما|عادي|ديني|دينية|غنائي|غنائية|تلفزيوني|متنوع|متنوعة|منوعات|كرتون)"
-    r"|(?:نشرة\s+|موجز\s+)?(?:ال)?(?:أخبار|اخبار))$"
-)
+_NEWS_TITLE = re.compile(r"^(?:نشرة\s+|موجز\s+)?(?:ال)?(?:أخبار|اخبار)$")
 
 
 def is_generic_title(title: Any) -> bool:
-    return bool(_GENERIC_TITLE.match(re.sub(r"\s+", " ", str(title or "")).strip()))
+    """Titles many unrelated airings share, so a poster found by title would be the wrong one."""
+    t = re.sub(r"\s+", " ", str(title or "")).strip()
+    return bool(t) and (is_unnamed(t) or bool(_NEWS_TITLE.match(t)))
+
+
+# A source with more unnamed airings than this has probably changed its data format.
+MAX_UNNAMED_SHARE = 0.05
+SOURCE_REPORTS = {"elcinema_live": "elcinema", "osn_official_api": "osn"}
+
+
+def report_unnamed(counts: Dict[str, Tuple[int, int]], reports: Dict[str, Dict[str, Any]]) -> None:
+    for source, (unnamed, total) in sorted(counts.items()):
+        reports.setdefault(SOURCE_REPORTS.get(source, source), {})["unnamed_count"] = unnamed
+        print(f"[*] {source}: {unnamed}/{total} airings without a programme name")
+        if unnamed >= 20 and unnamed > total * MAX_UNNAMED_SHARE:
+            print(f"::warning::{source} sent {unnamed}/{total} airings without a programme name; check its collector")
 
 
 # Collectors that read a broadcaster's own schedule; they win over third-party sources.
@@ -799,6 +808,7 @@ def main():
     # 3. Run collectors
     fresh_items, collector_reports = run_all_collectors()
     fresh_items = align_collector_clocks(fresh_items, collector_reports)
+    report_unnamed(clean_titles(fresh_items), collector_reports)
 
     # 4. Merge and upsert
     merged_schedules, merge_stats = merge_and_upsert_schedules(
