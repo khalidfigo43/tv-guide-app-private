@@ -212,6 +212,7 @@ def parse_channel_page(html, today_str):
             "startTime": it["startTime"],
             "endTime": it["endTime"],
             "date": item_date_str,
+            "cairoDate": bool(it["page_date"]),
             "endDate": end_date_obj.strftime("%Y-%m-%d"),
             "poster": it["poster"],
             "programType": it.get("programType"),

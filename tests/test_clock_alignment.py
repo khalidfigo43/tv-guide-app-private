@@ -29,6 +29,14 @@ class AlignTest(unittest.TestCase):
             self.assertEqual(slots(elc), slots(listing("x")), off)
             self.assertEqual(slots(rot), slots(listing("x")), off)
 
+    def test_hours_are_corrected_under_cairo_day_headers(self):
+        for off in (-720, -600, -420, 60):
+            elc = listing("elcinema_live", off)
+            for item, cairo in zip(elc, listing("x")):
+                item.update(date=cairo["date"], cairoDate=True)
+            align_collector_clocks(listing("shahid") + elc, {})
+            self.assertEqual(slots(elc), slots(listing("x")), off)
+
     def test_unverifiable_elcinema_is_left_out(self):
         reports = {}
         kept = align_collector_clocks(listing("elcinema_live"), reports)

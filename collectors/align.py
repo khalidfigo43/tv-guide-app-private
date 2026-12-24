@@ -3,6 +3,9 @@
 Some sites show times in a zone they pick from the visitor's IP address, so the same
 page read from Cairo and from a CI server abroad gives different hours. Comparing
 programmes that both sources list on the same channel reveals the difference.
+
+ElCinema converts only the hours: its day headers stay on the Cairo date. Items marked
+`cairoDate` therefore keep their date and only have their time of day corrected.
 """
 import re
 from collections import Counter, defaultdict
@@ -37,6 +40,8 @@ def find_offset(items: List[Dict[str, Any]], reference: List[Dict[str, Any]]) ->
         for ref in known.get((it["channelId"], _title_key(it["title"])), ()):
             # Time zones differ by multiples of 30 minutes; listings drift by a few.
             minutes = round((start - ref).total_seconds() / 60 / 30) * 30
+            if it.get("cairoDate") and abs(minutes) < 24 * 60:
+                minutes = (minutes + 12 * 60) % (24 * 60) - 12 * 60
             if abs(minutes) <= MAX_OFFSET_MIN:
                 votes[minutes] += 1
 
@@ -55,6 +60,8 @@ def shift(items: List[Dict[str, Any]], minutes: int) -> None:
     delta = timedelta(minutes=minutes)
     for it in items:
         start = _start(it) + delta
+        if it.get("cairoDate"):
+            start = datetime.combine(datetime.strptime(it["date"], "%Y-%m-%d"), start.time())
         it["date"], it["startTime"] = start.strftime(FMT).split(" ")
         if it.get("endTime"):
             end = datetime.strptime(it["endTime"], "%H:%M") + delta

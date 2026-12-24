@@ -333,6 +333,18 @@ def merge_and_upsert_schedules(
         for it in fresh_items
         if it.get("channelId") and it.get("date")
     )
+    # ElCinema lists every day it knows, so for channels only it covers, stored rows after
+    # its last day are leftovers of an earlier wrongly dated run.
+    channel_sources: Dict[Any, set] = {}
+    last_fresh_date: Dict[Any, str] = {}
+    for it in fresh_items:
+        cid, day = it.get("channelId"), it.get("date")
+        if cid and day:
+            channel_sources.setdefault(cid, set()).add(it.get("source"))
+            last_fresh_date[cid] = max(day, last_fresh_date.get(cid, day))
+    elcinema_last_date = {
+        cid: last_fresh_date[cid] for cid, src in channel_sources.items() if src == {"elcinema_live"}
+    }
     # Channel-dates covered by authoritative ElCinema Cairo broadcasts (Rotana yields to these)
     elcinema_channel_dates = set(
         (it.get("channelId"), it.get("date"))
@@ -390,6 +402,8 @@ def merge_and_upsert_schedules(
         # If this channel-date is covered by fresh data, don't keep old unaligned items
         ch_id = s.get("channelId")
         if (ch_id, item_date) in fresh_channel_dates:
+            continue
+        if item_date > elcinema_last_date.get(ch_id, item_date):
             continue
 
         key = normalize_schedule_key(s)
