@@ -192,7 +192,7 @@ class TvGuideRepository(
     }
 
     fun isGenericOrUnnamedShow(title: String?): Boolean {
-        if (title.isNullOrBlank()) return true
+        if (title.isNullOrBlank() || PosterResolver.namesOnlyAKind(title)) return true
         val norm = ArabicSearchHelper.normalizeArabic(title.trim().lowercase())
         if (norm == "برنامج تلفزيوني" || norm == "برنامج تليفزيوني" || norm == "برنامج" || norm == "منوعات" || norm == "عرض") return true
         if (norm.startsWith("برامج ") || norm.startsWith("برنامج ") || norm.startsWith("فقره ") || norm.startsWith("فقرة ")) return true
@@ -647,7 +647,7 @@ class TvGuideRepository(
                     title = a.title,
                     channelName = ch?.displayName ?: "قناة",
                     channelLogo = ch?.logoUrl,
-                    poster = PosterResolver.usable(a.poster) ?: PosterResolver.usable(show.poster) ?: ch?.logoUrl,
+                    poster = PosterResolver.usable(a.poster, a.title) ?: PosterResolver.usable(show.poster, show.title) ?: ch?.logoUrl,
                     date = TimezoneHelper.shiftDate(a.date, a.startTime, timezoneOffset),
                     startTime = TimezoneHelper.adjustTime(a.startTime, timezoneOffset),
                     endTime = a.endTime?.let { TimezoneHelper.adjustTime(it, timezoneOffset) },
@@ -663,8 +663,8 @@ class TvGuideRepository(
                 originalTitle = show.titleEn,
                 contentType = show.programType,
                 rating = realRating(show.rating),
-                posterPath = PosterResolver.usable(show.poster),
-                backdropPath = PosterResolver.usable(show.poster),
+                posterPath = PosterResolver.usable(show.poster, show.title),
+                backdropPath = PosterResolver.usable(show.poster, show.title),
                 overview = show.overview,
                 overviewAr = show.overview,
                 genres = listOf(show.programType),
@@ -768,8 +768,8 @@ class TvGuideRepository(
                         originalTitle = s.titleEn,
                         contentType = s.programType,
                         rating = realRating(s.rating),
-                        posterPath = PosterResolver.usable(s.poster),
-                        backdropPath = PosterResolver.usable(s.poster),
+                        posterPath = PosterResolver.usable(s.poster, s.title),
+                        backdropPath = PosterResolver.usable(s.poster, s.title),
                         overview = s.overview,
                         overviewAr = s.overview,
                         genres = listOf(s.programType),

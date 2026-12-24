@@ -69,6 +69,14 @@ object PosterResolver {
         return u
     }
 
+    /** Like [usable], but also drops a poster that was looked up by a title naming no particular show. */
+    fun usable(url: String?, title: String?): String? {
+        val u = usable(url) ?: return null
+        val lookedUp = "image.tmdb.org" in u || "tvmaze.com" in u || "wikimedia.org" in u
+        if (lookedUp && title != null && searchableTitle(title) == null) return null
+        return u
+    }
+
     // Titles too generic to search for: any match would be a random picture.
     private val GENERIC_TITLE = Regex(
         "^(?:نشر[ةه]|موجز|اخبار|أخبار|الأخبار|الاخبار|عناوين|حصاد|تغطي[ةه]|بث مباشر|مباشر|فاصل|قرآن|القرآن|اذان|أذان|news|bulletin|headlines|live)",
@@ -76,11 +84,17 @@ object PosterResolver {
     )
     // A kind of programme or an episode number on its own ("فيلم عربي", "الحلقة 23").
     private val GENERIC_NAME = Regex("^(?:(?:ال)?حلقة\\s*\\d+|عربي|عربية|أجنبي|اجنبي|أجنبية|هندي|تركي|وثائقي|وثائقية|كوميدي|قصير|دراما|عادي|ديني|دينية|غنائي|غنائية|تلفزيوني|متنوع|متنوعة|منوعات|كرتون|فقرة غنائية|فترة دينية)$")
+    private val KIND_PREFIX = Regex("^(?:مسلسل|فيلم|أفلام|برنامج|مسرحية|عرض|سهرة)\\s+")
     private val REPEAT_SUFFIX = Regex("\\s*[-–(\\[]\\s*(?:إعاد[ةه]|اعاد[ةه]|repeat|rerun)\\s*[)\\]]?\\s*$", RegexOption.IGNORE_CASE)
 
+    private fun withoutKindPrefix(title: String): String =
+        title.replace(REPEAT_SUFFIX, "").trim().replace(KIND_PREFIX, "").trim()
+
+    /** The source did not name the programme: "فيلم عربي", "وثائقي", "الحلقة 23". */
+    fun namesOnlyAKind(title: String): Boolean = GENERIC_NAME.matches(withoutKindPrefix(title))
+
     internal fun searchableTitle(title: String): String? {
-        var t = title.replace(REPEAT_SUFFIX, "").trim()
-        t = t.replace(Regex("^(?:مسلسل|فيلم|برنامج|مسرحية|عرض|سهرة)\\s+"), "").trim()
+        val t = withoutKindPrefix(title)
         if (t.length < 3) return null
         if (GENERIC_TITLE.containsMatchIn(t) || GENERIC_NAME.matches(t)) return null
         return t
@@ -106,7 +120,7 @@ object PosterResolver {
         channelLogo: String? = null
     ): String? = withContext(Dispatchers.IO) {
         // 1. Tier 1: Existing poster
-        usable(existingPoster)?.takeIf { it != channelLogo }?.let { return@withContext it }
+        usable(existingPoster, title)?.takeIf { it != channelLogo }?.let { return@withContext it }
 
         val clean = ArabicSearchHelper.normalizeArabic(title.trim().lowercase())
         if (clean.isBlank()) return@withContext channelLogo
@@ -251,7 +265,7 @@ fun rememberResolvedPoster(
     channelLogo: String?
 ): String? {
     var posterState by remember(title, initialPoster, channelLogo) {
-        val immediate = PosterResolver.usable(initialPoster)?.takeIf { it != channelLogo }
+        val immediate = PosterResolver.usable(initialPoster, title)?.takeIf { it != channelLogo }
             ?: PosterResolver.getCached(title)
             ?: channelLogo
         mutableStateOf(immediate)

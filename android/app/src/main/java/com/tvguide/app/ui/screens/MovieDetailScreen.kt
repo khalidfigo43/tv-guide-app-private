@@ -123,7 +123,7 @@ fun MovieDetailScreen(
                         .height(280.dp)
                 ) {
                     AsyncImage(
-                        model = com.tvguide.app.util.PosterResolver.usable(content.backdropUrl) ?: resolvedPoster,
+                        model = com.tvguide.app.util.PosterResolver.usable(content.backdropUrl, content.titleAr) ?: resolvedPoster,
                         contentDescription = content.titleAr,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop

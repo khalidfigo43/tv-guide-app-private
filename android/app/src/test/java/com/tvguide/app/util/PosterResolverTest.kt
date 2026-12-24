@@ -32,6 +32,21 @@ class PosterResolverTest {
     }
 
     @Test
+    fun usable_dropsLookedUpPosterOfGenericTitle() {
+        val tmdb = "https://image.tmdb.org/t/p/w500/abc.jpg"
+        val own = "https://osn-artwork.anghcdn.co/abc.jpg"
+        assertNull(PosterResolver.usable(tmdb, "فيلم عربي"))
+        assertEquals(own, PosterResolver.usable(own, "الحلقة 23"))
+        assertEquals(tmdb, PosterResolver.usable(tmdb, "الفرح"))
+    }
+
+    @Test
+    fun namesOnlyAKind_isNotTrueForRealTitlesOrNews() {
+        listOf("فيلم عربي", "وثائقي", "أفلام أجنبية", "الحلقة 23").forEach { assertTrue(it, PosterResolver.namesOnlyAKind(it)) }
+        listOf("الأخبار", "الفرح", "122", "عربي أنا", "حلقة الراقصة").forEach { assertFalse(it, PosterResolver.namesOnlyAKind(it)) }
+    }
+
+    @Test
     fun searchableTitle_skipsGenericAndStripsRepeat() {
         assertNull(PosterResolver.searchableTitle("نشرة الأخبار"))
         assertNull(PosterResolver.searchableTitle("موجز الأخبار"))

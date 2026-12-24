@@ -381,7 +381,7 @@ fun ChannelDetailScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val posterModel = com.tvguide.app.util.PosterResolver.usable(item.poster) ?: item.channelLogo
+                                    val posterModel = com.tvguide.app.util.PosterResolver.usable(item.poster, item.title) ?: item.channelLogo
                                     if (!posterModel.isNullOrBlank()) {
                                         Box(
                                             modifier = Modifier
@@ -473,7 +473,7 @@ fun ChannelDetailScreen(
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val posterModel = com.tvguide.app.util.PosterResolver.usable(item.poster) ?: item.channelLogo
+                                val posterModel = com.tvguide.app.util.PosterResolver.usable(item.poster, item.title) ?: item.channelLogo
                                 if (!posterModel.isNullOrBlank()) {
                                     Box(
                                         modifier = Modifier
@@ -544,7 +544,7 @@ fun ChannelDetailScreen(
                                     .padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val posterModel = com.tvguide.app.util.PosterResolver.usable(item.poster) ?: item.channelLogo
+                                val posterModel = com.tvguide.app.util.PosterResolver.usable(item.poster, item.title) ?: item.channelLogo
                                 if (!posterModel.isNullOrBlank()) {
                                     Box(
                                         modifier = Modifier
