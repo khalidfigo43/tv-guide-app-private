@@ -1,8 +1,8 @@
 {
-  "version": 140,
-  "previousVersion": 139,
-  "generatedAt": "2026-12-25 00:22:09",
-  "generatedAtUtc": "2026-12-24T22:22:09Z",
+  "version": 141,
+  "previousVersion": 140,
+  "generatedAt": "2026-12-25 00:31:40",
+  "generatedAtUtc": "2026-12-24T22:31:40Z",
   "timezone": "Africa/Cairo",
   "dateRange": {
     "min": "2026-12-22",
@@ -10,23 +10,23 @@
     "totalDays": 12
   },
   "channelsCount": 140,
-  "broadcastsCount": 29766,
-  "uniqueProgramsCount": 7617,
+  "broadcastsCount": 29753,
+  "uniqueProgramsCount": 5275,
   "delta": {
-    "availableFrom": 139,
-    "filename": "delta_139_to_140.json",
-    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_139_to_140.json",
-    "addedCount": 257,
-    "updatedCount": 2368,
-    "deletedCount": 4424
+    "availableFrom": 140,
+    "filename": "delta_140_to_141.json",
+    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_140_to_141.json",
+    "addedCount": 3,
+    "updatedCount": 8209,
+    "deletedCount": 16
   },
   "mergeStats": {
-    "existing_input": 33933,
+    "existing_input": 29766,
     "fresh_input": 30988,
     "updated": 77,
-    "inserted": 24631,
-    "retained_future": 8129,
-    "pruned_past": 3511
+    "inserted": 24629,
+    "retained_future": 8120,
+    "pruned_past": 0
   },
   "collectors": {
     "rotana": {
@@ -35,8 +35,8 @@
       "channels_attempted": 8,
       "channels_succeeded": 7,
       "broadcasts_count": 939,
-      "min_date": "2026-12-24",
-      "max_date": "2027-01-01",
+      "min_date": "2026-12-23",
+      "max_date": "2026-12-31",
       "clock_offset_minutes": -120
     },
     "osn": {
