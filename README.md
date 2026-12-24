@@ -75,6 +75,7 @@ The app refuses to install a downloaded update whose SHA-256 does not match `ver
 
 - On launch, every 12 hours in the background (WorkManager), and on manual refresh, the app reads `metadata.json` from the releases repo.
 - If a newer version exists it downloads `channels.json` (stored in app files, so new channels need no app update), then applies a delta or the full `schedules.json` snapshot.
+- Each delta is computed against the committed `data/schedules.json`, so the daily workflow must push its data commit. If that push fails, the job fails and opens an issue.
 - "Now" and "next" lists refresh every minute while the app is visible.
 
 ## Automation

@@ -108,6 +108,19 @@ class UserSettingsManager(context: Context) {
     // 3. HIDDEN / BLOCKED CHANNELS
     // ---------------------------------------------------------------------------------------------
 
+    // Kept by title: show ids can change when the local database is rebuilt.
+    fun isFavoriteShow(title: String): Boolean =
+        prefs.getStringSet("favorite_shows", emptySet())!!.contains(title.trim())
+
+    /** @return true if the show is a favorite after the change. */
+    fun toggleFavoriteShow(title: String): Boolean {
+        val current = prefs.getStringSet("favorite_shows", emptySet())!!.toMutableSet()
+        val added = current.add(title.trim())
+        if (!added) current.remove(title.trim())
+        prefs.edit().putStringSet("favorite_shows", current).apply()
+        return added
+    }
+
     fun getHiddenChannels(): Set<Long> {
         val storedJson = prefs.getString(KEY_HIDDEN_CHANNELS, null) ?: return emptySet()
         return try {

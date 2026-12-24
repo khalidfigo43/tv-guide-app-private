@@ -33,7 +33,7 @@ data class RawScheduleItem(
     val poster: String? = null,
     val overview: String? = null,
     val programType: String? = "movie",
-    val rating: String? = "7.5",
+    val rating: String? = null,
     val cast: List<CastMember> = emptyList(),
     val is_paid: Boolean = false,
     val programId: String? = null
@@ -47,7 +47,7 @@ data class RawProgramItem(
     val programType: String? = "movie",
     val poster: String? = null,
     val overview: String? = null,
-    val rating: String? = "7.5",
+    val rating: String? = null,
     val cast: List<CastMember> = emptyList()
 )
 
@@ -82,6 +82,9 @@ data class RemoteDeltaInfo(
     val url: String = ""
 )
 
+/** FAILED means the server could not be reached or its data not applied, not "nothing new". */
+enum class SyncResult { UPDATED, UP_TO_DATE, FAILED }
+
 data class IndexedChannel(
     val id: Long,
     val nameNorm: String,
@@ -90,6 +93,16 @@ data class IndexedChannel(
     val isPaid: Boolean,
     val channel: Channel
 )
+
+/**
+ * The rating only if it is a real score. Sources also send age ratings ("PG", "FAM") in this
+ * field, and "7.5" is the placeholder older data used when no score was known.
+ */
+internal fun realRating(raw: String?): String? {
+    val value = raw?.trim() ?: return null
+    val score = value.toDoubleOrNull() ?: return null
+    return value.takeIf { score > 0.0 && score <= 10.0 && value != "7.5" }
+}
 
 class TvGuideRepository(
     private val context: Context? = null,
@@ -430,7 +443,7 @@ class TvGuideRepository(
                 val logo = ch?.logoUrl
                 val poster = current.poster.let(PosterResolver::usable) ?: logo
                 val overview = current.overview
-                val rating = current.rating ?: "7.5"
+                val rating = realRating(current.rating)
                 val channelName = ch?.displayName ?: "قناة"
 
                 val sMillis = parseDateTimeToMillis(current.date, st)
@@ -438,7 +451,7 @@ class TvGuideRepository(
                 val totalDurationMin = ((eMillis - sMillis) / (60 * 1000)).toInt().coerceAtLeast(1)
                 val elapsedMin = ((nowMillis - sMillis) / (60 * 1000)).toInt().coerceIn(0, totalDurationMin)
                 val progress = ((elapsedMin * 100) / totalDurationMin).coerceIn(5, 95)
-                val remaining = ((eMillis - nowMillis) / (60 * 1000)).toInt().coerceIn(1, 180)
+                val remaining = ((eMillis - nowMillis) / (60 * 1000)).toInt().coerceAtLeast(1)
 
                 val targetContentId = if (current.showId > 0L) current.showId else (current.programId ?: title).hashCode().toLong()
 
@@ -452,7 +465,6 @@ class TvGuideRepository(
                         title = title,
                         titleEn = current.titleEn,
                         contentType = current.programType,
-                        releaseYear = 2024,
                         rating = rating,
                         posterPath = poster,
                         backdropPath = poster,
@@ -510,11 +522,11 @@ class TvGuideRepository(
 
                 val title = nextShow.title.trim()
                 val st = nextShow.startTime
-                val et = nextShow.endTime ?: "14:00"
+                val et = nextShow.endTime
                 val logo = ch?.logoUrl
                 val poster = nextShow.poster.let(PosterResolver::usable) ?: logo
                 val overview = nextShow.overview
-                val rating = nextShow.rating ?: "7.5"
+                val rating = realRating(nextShow.rating)
                 val channelName = ch?.displayName ?: "قناة"
                 val targetContentId = if (nextShow.showId > 0L) nextShow.showId else (nextShow.programId ?: title).hashCode().toLong()
 
@@ -528,15 +540,14 @@ class TvGuideRepository(
                         title = title,
                         titleEn = nextShow.titleEn,
                         contentType = nextShow.programType,
-                        releaseYear = 2024,
                         rating = rating,
                         posterPath = poster,
                         backdropPath = poster,
                         overview = overview,
                         startTime = TimezoneHelper.adjustTime(st, timezoneOffset),
-                        endTime = TimezoneHelper.adjustTime(et, timezoneOffset),
+                        endTime = et?.let { TimezoneHelper.adjustTime(it, timezoneOffset) },
                         startDatetime = "${nextShow.date}T$st:00",
-                        endDatetime = "${nextShow.date}T$et:00"
+                        endDatetime = et?.let { "${nextShow.date}T$it:00" }
                     )
                 )
             }
@@ -554,13 +565,17 @@ class TvGuideRepository(
         }
     }
 
+    /** Channels whose airings must not be offered: hidden ones, and paid ones unless enabled. */
+    private fun excludedChannels(includePaid: Boolean): Set<Long> =
+        (userSettings?.getHiddenChannels() ?: emptySet()) + (if (includePaid) emptySet() else paidChannelIds)
+
     suspend fun getMovies(category: String? = null, search: String? = null, includePaid: Boolean = false, timezoneOffset: Int = 0): Result<List<Content>> = withContext(Dispatchers.IO) {
         ensureDataLoaded()
         val db = database ?: return@withContext Result.success(emptyList())
 
         try {
-            val showSummaries = db.getShows(category, search, includePaid, limit = 150)
             val hiddenIds = userSettings?.getHiddenChannels() ?: emptySet()
+            val showSummaries = db.getShows(category, search, includePaid, limit = 150, excludedChannelIds = excludedChannels(includePaid))
             val filteredSummaries = showSummaries.filter { s ->
                 (hiddenIds.isEmpty() || !hiddenIds.contains(s.nearestChannelId)) &&
                 !isGenericOrUnnamedShow(s.title)
@@ -594,8 +609,7 @@ class TvGuideRepository(
                     titleEn = s.titleEn,
                     originalTitle = s.titleEn,
                     contentType = s.programType,
-                    releaseYear = 2024,
-                    rating = s.rating ?: "7.5",
+                    rating = realRating(s.rating),
                     posterPath = resolvedPoster,
                     backdropPath = resolvedPoster,
                     overview = s.overview,
@@ -648,8 +662,7 @@ class TvGuideRepository(
                 titleEn = show.titleEn,
                 originalTitle = show.titleEn,
                 contentType = show.programType,
-                releaseYear = 2024,
-                rating = show.rating ?: "7.5",
+                rating = realRating(show.rating),
                 posterPath = PosterResolver.usable(show.poster),
                 backdropPath = PosterResolver.usable(show.poster),
                 overview = show.overview,
@@ -731,7 +744,7 @@ class TvGuideRepository(
 
             val db = database
             val matchedShows = if (db != null) {
-                db.getShows(category = null, search = query, includePaid = includePaid, limit = 60).map { s ->
+                db.getShows(category = null, search = query, includePaid = includePaid, limit = 60, excludedChannelIds = excludedChannels(includePaid)).map { s ->
                     val airings = if (!s.nearestDate.isNullOrBlank() && !s.nearestTime.isNullOrBlank()) {
                         listOf(
                             Airing(
@@ -739,7 +752,7 @@ class TvGuideRepository(
                                 channelId = s.nearestChannelId,
                                 contentId = s.id,
                                 title = s.title,
-                                channelName = s.nearestChannelName ?: "قناة",
+                                channelName = channelMap[s.nearestChannelId]?.displayName ?: s.nearestChannelName ?: "قناة",
                                 date = TimezoneHelper.shiftDate(s.nearestDate, s.nearestTime, timezoneOffset),
                                 startTime = TimezoneHelper.adjustTime(s.nearestTime, timezoneOffset),
                                 startDatetime = "${s.nearestDate}T${s.nearestTime}:00",
@@ -754,8 +767,7 @@ class TvGuideRepository(
                         titleEn = s.titleEn,
                         originalTitle = s.titleEn,
                         contentType = s.programType,
-                        releaseYear = 2024,
-                        rating = s.rating ?: "7.5",
+                        rating = realRating(s.rating),
                         posterPath = PosterResolver.usable(s.poster),
                         backdropPath = PosterResolver.usable(s.poster),
                         overview = s.overview,
@@ -811,28 +823,33 @@ class TvGuideRepository(
         }
     }
 
-    suspend fun syncLatestSchedulesOnline(force: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+    fun hasSchedulesForToday(): Boolean {
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimezoneHelper.BASE_TZ }.format(java.util.Date())
+        return (database?.getSchedulesCountForDate(today) ?: 0) > 0
+    }
+
+    suspend fun syncLatestSchedulesOnline(force: Boolean = false): SyncResult = withContext(Dispatchers.IO) {
         // The UI and the background worker may both ask for a sync; run one at a time.
-        val applied = syncMutex.withLock { syncLocked(force) }
-        if (applied) _dataVersion.value = _dataVersion.value + 1
-        applied
+        val result = syncMutex.withLock { syncLocked(force) }
+        if (result == SyncResult.UPDATED) _dataVersion.value = _dataVersion.value + 1
+        result
     }
 
     // Bumped after every sync that changed the local DB, whoever ran it (UI or worker).
     private val _dataVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
     val dataVersion: kotlinx.coroutines.flow.StateFlow<Long> = _dataVersion
 
-    private fun syncLocked(force: Boolean): Boolean {
-        val db = database ?: return false
+    private fun syncLocked(force: Boolean): SyncResult {
+        val db = database ?: return SyncResult.FAILED
         ensureDataLoaded()
         try {
             val client = httpClient
 
             val metaReq = okhttp3.Request.Builder().url("$RELEASES_BASE/metadata.json").build()
             val metaStr = client.newCall(metaReq).execute().use { metaResponse ->
-                if (!metaResponse.isSuccessful) return false
+                if (!metaResponse.isSuccessful) return SyncResult.FAILED
                 metaResponse.body?.string()
-            } ?: return false
+            } ?: return SyncResult.FAILED
             val remoteMeta = json.decodeFromString<RemoteMetadata>(metaStr)
 
             val localVersion = db.getLocalVersion()
@@ -851,7 +868,7 @@ class TvGuideRepository(
             val shouldSync = isExpiredOrEmpty || (remoteVersion > localVersion)
             if (!shouldSync && localVersion > 0) {
                 android.util.Log.i("TvGuideSync", "Local version $localVersion is up-to-date with remote $remoteVersion. No sync needed.")
-                return false
+                return SyncResult.UP_TO_DATE
             }
 
             android.util.Log.i("TvGuideSync", "Initiating sync: localVer=$localVersion, remoteVer=$remoteVersion, isExpired=$isExpiredOrEmpty, force=$force")
@@ -873,7 +890,7 @@ class TvGuideRepository(
                                 val applied = db.applyDelta(deltaPayload, channelMap)
                                 if (applied) {
                                     android.util.Log.i("TvGuideSync", "Delta update applied successfully to version ${deltaPayload.version}!")
-                                    return true
+                                    return SyncResult.UPDATED
                                 }
                             }
                         }
@@ -917,7 +934,7 @@ class TvGuideRepository(
                                     channelsMap = channelMap
                                 )
                                 android.util.Log.i("TvGuideSync", "Successfully applied full schedule snapshot with ${fullSchedules.size} items (version $remoteVersion) and ${programsMap?.size ?: 0} programs!")
-                                return true
+                                return SyncResult.UPDATED
                             }
                         }
                     } else {
@@ -930,6 +947,6 @@ class TvGuideRepository(
         } catch (e: Throwable) {
             android.util.Log.w("TvGuideSync", "Sync completed with error: ${e.message}")
         }
-        return false
+        return SyncResult.FAILED
     }
 }

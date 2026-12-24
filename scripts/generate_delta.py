@@ -41,7 +41,7 @@ def generate_delta(
         else:
             prev_item = prev_map[pk]
             changed = False
-            for field in ["title", "title_en", "endTime", "programType", "programId"]:
+            for field in ["title", "title_en", "endTime", "programType", "programId", "poster", "overview"]:
                 if curr_item.get(field) != prev_item.get(field):
                     changed = True
                     break

@@ -40,6 +40,32 @@ import com.tvguide.app.util.TimezoneHelper
 import java.util.Calendar
 
 
+/** Shown in place of a blank grid, e.g. on first launch before the schedules are downloaded. */
+@Composable
+private fun EmptyScheduleMessage() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp, horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = "لا توجد مواعيد متاحة الآن",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = "تأكد من الاتصال بالإنترنت، ثم اضغط زر التحديث لتحميل أحدث الجداول.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
 @Composable
 fun LiveNowTabView(
     items: List<NowAiringItem>,
@@ -67,6 +93,10 @@ fun LiveNowTabView(
                     color = TextSecondary
                 )
             }
+        }
+
+        if (items.isEmpty()) {
+            item(span = { GridItemSpan(3) }) { EmptyScheduleMessage() }
         }
 
         items(items) { item ->
@@ -219,6 +249,10 @@ fun UpNextTabView(
                     color = TextSecondary
                 )
             }
+        }
+
+        if (items.isEmpty()) {
+            item(span = { GridItemSpan(3) }) { EmptyScheduleMessage() }
         }
 
         items(items) { item ->

@@ -20,6 +20,12 @@ import com.tvguide.app.ui.theme.PrimaryRed
 import com.tvguide.app.ui.viewmodel.AppTab
 import com.tvguide.app.util.AdMobHelper
 import com.tvguide.app.util.AppCountryTimezone
+import com.tvguide.app.util.UserSettingsManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Tells "not read yet" (null) apart from "read, but not found" (Loaded(null)). */
+private class Loaded<T>(val value: T)
 
 @Composable
 fun TVGuideNavHost(
@@ -115,19 +121,26 @@ fun TVGuideNavHost(
 
         composable("movie/{id}") { backStackEntry ->
             val id = backStackEntry.arguments?.getString("id")?.toLongOrNull() ?: 1L
-            val movie = onGetMovieDetails(id) ?: movies.firstOrNull { it.id == id }
-            var isFav by remember { mutableStateOf(false) }
+            // Read off the main thread; re-read when the lists change (sync, minute tick, edits).
+            val loaded by produceState<Loaded<Content?>?>(null, id, nowAiring, movies) {
+                value = withContext(Dispatchers.IO) { Loaded(onGetMovieDetails(id) ?: movies.firstOrNull { it.id == id }) }
+            }
+            val movie = loaded?.value
+            val settings = remember { UserSettingsManager(context.applicationContext) }
+            var isFav by remember(movie?.titleAr) { mutableStateOf(movie != null && settings.isFavoriteShow(movie.titleAr)) }
 
             if (movie != null) {
                 MovieDetailScreen(
                     content = movie,
                     isFavorite = isFav,
-                    onToggleFavorite = { isFav = !isFav },
+                    onToggleFavorite = { isFav = settings.toggleFavoriteShow(movie.titleAr) },
                     onBackClick = { navController.popBackStack() },
                     onChannelClick = { chId -> navController.navigate("channel/$chId") },
                     onUpdateCategory = { newCat -> onUpdateShowCategory(id, movie.titleAr, newCat) },
                     onHideShow = { title -> onHideShow(title) }
                 )
+            } else if (loaded == null) {
+                Box(Modifier.fillMaxSize().background(DarkBackground))
             } else {
                 Box(
                     modifier = Modifier
@@ -161,12 +174,17 @@ fun TVGuideNavHost(
         composable("channel/{id}") { backStackEntry ->
             val id = backStackEntry.arguments?.getString("id")?.toLongOrNull() ?: 1L
             val channel = onGetChannelById(id) ?: channels.firstOrNull { it.id == id }
-            val schedule = onGetChannelSchedule(id)
+            val schedule by produceState<List<Airing>?>(null, id, nowAiring, movies) {
+                value = withContext(Dispatchers.IO) { onGetChannelSchedule(id) }
+            }
+            val airings = schedule
 
-            if (channel != null) {
+            if (channel != null && airings == null) {
+                Box(Modifier.fillMaxSize().background(DarkBackground))
+            } else if (channel != null && airings != null) {
                 ChannelDetailScreen(
                     channel = channel,
-                    schedule = schedule,
+                    schedule = airings,
                     onBackClick = { navController.popBackStack() },
                     onMovieClick = { movieId -> navController.navigate("movie/$movieId") }
                 )

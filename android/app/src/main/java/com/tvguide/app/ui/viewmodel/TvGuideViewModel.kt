@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.tvguide.app.data.models.*
+import com.tvguide.app.data.repository.SyncResult
 import com.tvguide.app.data.repository.TvGuideRepository
 import com.tvguide.app.util.AppCountryTimezone
 import com.tvguide.app.util.TimezoneHelper
@@ -76,10 +77,11 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
             repository.dataVersion.drop(1).collect { loadData() }
         }
 
-        // 3. Safe background sync - starts after 8 seconds so UI is completely rendered
+        // 3. Background sync. Waits 8 seconds so the UI is fully rendered, unless there is
+        // nothing to show for today (first launch, or long offline): then it starts at once.
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                delay(8000)
+                if (repository.hasSchedulesForToday()) delay(8000)
                 val t5SyncStart = System.currentTimeMillis()
                 android.util.Log.i("TvGuideStartup", "T5: Background sync started at +${t5SyncStart - t0ProcessStart}ms from launch")
                 val updated = repository.syncLatestSchedulesOnline(force = false)
@@ -180,7 +182,7 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun refreshSchedules(onComplete: (Boolean) -> Unit = {}) {
+    fun refreshSchedules(onComplete: (SyncResult) -> Unit = {}) {
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(isRefreshing = true)
             try {
@@ -190,7 +192,7 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
                 onComplete(updated)
             } catch (e: Throwable) {
                 _uiState.value = _uiState.value.copy(isRefreshing = false)
-                onComplete(false)
+                onComplete(SyncResult.FAILED)
             }
         }
     }
@@ -287,7 +289,9 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun getChannelById(id: Long): Channel? {
+        // `channels` follows the category filter; the opened channel may be outside it.
         return _uiState.value.channels.firstOrNull { it.id == id }
+            ?: _uiState.value.rawAllChannels.firstOrNull { it.id == id }
     }
 
     fun getChannelSchedule(channelId: Long): List<Airing> {

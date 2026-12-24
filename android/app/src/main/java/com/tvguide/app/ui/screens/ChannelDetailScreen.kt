@@ -74,7 +74,7 @@ fun calculateLiveMetrics(airing: Airing): Pair<Int, Int> {
     val totalDurationMin = ((end - start) / (60 * 1000)).toInt().coerceAtLeast(1)
     val elapsedMin = ((now - start) / (60 * 1000)).toInt().coerceIn(0, totalDurationMin)
     val progress = ((elapsedMin * 100) / totalDurationMin).coerceIn(5, 95)
-    val remaining = ((end - now) / (60 * 1000)).toInt().coerceIn(1, 180)
+    val remaining = ((end - now) / (60 * 1000)).toInt().coerceAtLeast(1)
     return Pair(progress, remaining)
 }
 
