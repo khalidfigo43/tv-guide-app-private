@@ -1,32 +1,32 @@
 {
-  "version": 135,
-  "previousVersion": 134,
-  "generatedAt": "2026-12-23 01:40:42",
-  "generatedAtUtc": "2026-12-22T23:40:42Z",
+  "version": 136,
+  "previousVersion": 135,
+  "generatedAt": "2026-12-24 03:14:26",
+  "generatedAtUtc": "2026-12-24T01:14:26Z",
   "timezone": "Africa/Cairo",
   "dateRange": {
-    "min": "2026-12-20",
+    "min": "2026-12-21",
     "max": "2027-01-01",
-    "totalDays": 13
+    "totalDays": 12
   },
   "channelsCount": 140,
-  "broadcastsCount": 30522,
-  "uniqueProgramsCount": 7302,
+  "broadcastsCount": 31172,
+  "uniqueProgramsCount": 7594,
   "delta": {
-    "availableFrom": 134,
-    "filename": "delta_134_to_135.json",
-    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_134_to_135.json",
-    "addedCount": 30522,
+    "availableFrom": 135,
+    "filename": "delta_135_to_136.json",
+    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_135_to_136.json",
+    "addedCount": 31172,
     "updatedCount": 0,
     "deletedCount": 0
   },
   "mergeStats": {
-    "existing_input": 31279,
-    "fresh_input": 31646,
-    "updated": 85,
-    "inserted": 25834,
-    "retained_future": 7590,
-    "pruned_past": 2652
+    "existing_input": 30522,
+    "fresh_input": 29242,
+    "updated": 50,
+    "inserted": 24299,
+    "retained_future": 9828,
+    "pruned_past": 3877
   },
   "collectors": {
     "rotana": {
@@ -34,34 +34,34 @@
       "status": "PARTIAL_DATA",
       "channels_attempted": 8,
       "channels_succeeded": 7,
-      "broadcasts_count": 1190,
+      "broadcasts_count": 1064,
       "min_date": "2026-12-22",
-      "max_date": "2026-12-31"
+      "max_date": "2027-01-01"
     },
     "osn": {
       "name": "OSN",
       "status": "SUCCESS_WITH_FUTURE",
       "channels_attempted": 92,
       "channels_succeeded": 72,
-      "broadcasts_count": 22726,
-      "min_date": "2026-12-21",
-      "max_date": "2026-12-31"
+      "broadcasts_count": 20897,
+      "min_date": "2026-12-23",
+      "max_date": "2027-01-01"
     },
     "elcinema": {
       "name": "ElCinema",
       "status": "PARTIAL_DATA",
       "channels_attempted": 93,
       "channels_succeeded": 86,
-      "broadcasts_count": 4806,
-      "min_date": "2026-12-22",
-      "max_date": "2026-12-25"
+      "broadcasts_count": 4694,
+      "min_date": "2026-12-24",
+      "max_date": "2026-12-27"
     },
     "shahid": {
       "status": "SUCCESS_WITH_FUTURE",
       "channels_attempted": 24,
       "channels_succeeded": 20,
-      "broadcasts_count": 2400,
-      "min_date": "2026-12-23",
+      "broadcasts_count": 1866,
+      "min_date": "2026-12-24",
       "max_date": "2026-12-27",
       "name": "Shahid"
     },
@@ -69,16 +69,16 @@
       "status": "SUCCESS_WITH_FUTURE",
       "channels_attempted": 10,
       "channels_succeeded": 10,
-      "broadcasts_count": 524,
-      "min_date": "2026-12-23",
-      "max_date": "2026-12-25",
+      "broadcasts_count": 721,
+      "min_date": "2026-12-24",
+      "max_date": "2026-12-27",
       "name": "beIN"
     }
   },
   "validation": {
     "passed": true,
     "warnings": [
-      "Dataset contains 3 past dates older than today (['2026-12-20', '2026-12-21', '2026-12-22'])"
+      "Dataset contains 3 past dates older than today (['2026-12-21', '2026-12-22', '2026-12-23'])"
     ]
   }
 }
