@@ -36,3 +36,6 @@ github-recovery-codes.txt
 *.jks
 *.keystore
 *.p12
+
+# Word lists used by collectors/original_titles.py
+!collectors/words/*.txt
