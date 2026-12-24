@@ -12,6 +12,7 @@ import com.tvguide.app.data.repository.DeltaPayload
 import com.tvguide.app.data.repository.RawProgramItem
 import com.tvguide.app.data.repository.RawScheduleItem
 import com.tvguide.app.util.ArabicSearchHelper
+import com.tvguide.app.util.TimezoneHelper
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -63,9 +64,30 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         const val TABLE_PROGRAMS = "programs"
         const val TABLE_SHOWS = "shows"
         const val TABLE_SYNC_META = "sync_meta"
+
+        private const val CREATE_CATEGORY_OVERRIDES =
+            "CREATE TABLE IF NOT EXISTS category_overrides (title TEXT PRIMARY KEY, program_type TEXT NOT NULL, tier INTEGER NOT NULL)"
+
+        // Read-write on purpose: if the app was killed during a sync, SQLite has to roll the
+        // half-written transaction back, and a read-only connection cannot do that.
+        private const val OPEN_FLAGS = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+
+        private const val CREATE_HIDDEN_SHOWS = "CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)"
+
+        /** Past days kept locally; the pipeline keeps the same window. */
+        private const val RETENTION_DAYS = 3
+
+        // Several programs can share a title. Joining on the title directly returned one
+        // airing several times, so these pick a single row (one with a poster if possible).
+        private const val PROGRAM_BY_TITLE =
+            "(SELECT pt.rowid FROM $TABLE_PROGRAMS pt WHERE pt.title = s.title ORDER BY (pt.poster IS NULL) LIMIT 1)"
+        private const val SHOW_BY_TITLE =
+            "(SELECT st.id FROM $TABLE_SHOWS st WHERE st.title = s.title ORDER BY (st.poster IS NULL) LIMIT 1)"
     }
 
     init {
+        // Screens keep reading the old data while a sync writes the new one.
+        setWriteAheadLoggingEnabled(true)
         copyPreloadedDatabaseIfNeeded()
     }
 
@@ -77,7 +99,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             if (!needsCopy) {
                 // Verify that the existing database actually contains the valid schema, data, and posters
                 try {
-                    SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    SQLiteDatabase.openDatabase(dbFile.path, null, OPEN_FLAGS).use { db ->
                         val c1 = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='$TABLE_SHOWS'", null)
                         val hasShows = c1.moveToFirst()
                         c1.close()
@@ -87,42 +109,27 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         c2.close()
 
                         if (hasShows && hasSchedules) {
-                            val c3 = db.rawQuery("SELECT COUNT(*) FROM $TABLE_SCHEDULES", null)
-                            val count = if (c3.moveToFirst()) c3.getInt(0) else 0
+                            val c3 = db.rawQuery("SELECT 1 FROM $TABLE_SCHEDULES LIMIT 1", null)
+                            val hasRows = c3.moveToFirst()
                             c3.close()
 
-                            val c4 = db.rawQuery("SELECT COUNT(*) FROM $TABLE_PROGRAMS WHERE poster IS NOT NULL AND poster != ''", null)
-                            val postersCount = if (c4.moveToFirst()) c4.getInt(0) else 0
+                            val c4 = db.rawQuery("SELECT value FROM $TABLE_SYNC_META WHERE key = 'version'", null)
+                            val verInDb = if (c4.moveToFirst()) c4.getString(0)?.toIntOrNull() ?: 0 else 0
                             c4.close()
 
-                            val c5 = db.rawQuery("SELECT COUNT(*) FROM $TABLE_SCHEDULES WHERE channel_id IN (91, 179, 196, 200, 203, 204, 216, 217, 234, 235, 236, 238, 239, 240, 241, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260)", null)
-                            val deletedChannelsInDb = if (c5.moveToFirst()) c5.getInt(0) else 0
-                            c5.close()
-
-                            val c6 = db.rawQuery("SELECT COUNT(*) FROM $TABLE_SHOWS WHERE title IN ('الراي', 'الأخبار', 'العربية', 'الحدث') AND program_type = 'movie'", null)
-                            val fakeMoviesInDb = if (c6.moveToFirst()) c6.getInt(0) else 0
-                            c6.close()
-
-                            val c7 = db.rawQuery("SELECT MAX(date) FROM $TABLE_SCHEDULES", null)
-                            val maxDateInDb = if (c7.moveToFirst()) c7.getString(0) else null
-                            c7.close()
-
-                            val c8 = db.rawQuery("SELECT value FROM $TABLE_SYNC_META WHERE key = 'version'", null)
-                            val verInDb = if (c8.moveToFirst()) c8.getString(0)?.toIntOrNull() ?: 0 else 0
-                            c8.close()
-
-                            val cairoTz = java.util.TimeZone.getTimeZone("Africa/Cairo")
-                            val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = cairoTz }
-                            val todayStr = sdf.format(java.util.Date())
-
-                            if (count < 20000 || postersCount < 3500 || deletedChannelsInDb > 0 || fakeMoviesInDb > 0 ||
-                                (maxDateInDb != null && maxDateInDb < todayStr) || verInDb < 108) {
+                            // Only replace a missing, empty or pre-migration database. Row counts,
+                            // poster counts and dates vary with the published data, and the bundled
+                            // copy is older than anything already synced.
+                            if (!hasRows || verInDb < 108) {
                                 needsCopy = true
                             }
                         } else {
                             needsCopy = true
                         }
                     }
+                } catch (e: android.database.sqlite.SQLiteDatabaseLockedException) {
+                    // Busy, not broken.
+                    android.util.Log.w("TvGuideDatabase", "Database busy, health check skipped: ${e.message}")
                 } catch (e: Exception) {
                     android.util.Log.w("TvGuideDatabase", "Database health check failed: ${e.message}, will overwrite with preloaded asset.")
                     needsCopy = true
@@ -131,18 +138,24 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
 
             if (needsCopy) {
                 android.util.Log.i("TvGuideDatabase", "Copying preloaded database asset to ${dbFile.path}...")
+                // The user's own choices live in this file too; carry them over.
                 val savedHidden = mutableListOf<String>()
+                val savedCategories = mutableListOf<Triple<String, String, Int>>()
                 if (dbFile.exists()) {
                     try {
-                        SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { oldDb ->
-                            val cur = oldDb.rawQuery("SELECT title FROM hidden_shows", null)
-                            while (cur.moveToNext()) {
-                                val t = cur.getString(0)
-                                if (!t.isNullOrBlank()) savedHidden.add(t)
+                        SQLiteDatabase.openDatabase(dbFile.path, null, OPEN_FLAGS).use { oldDb ->
+                            oldDb.execSQL(CREATE_HIDDEN_SHOWS)
+                            oldDb.execSQL(CREATE_CATEGORY_OVERRIDES)
+                            oldDb.rawQuery("SELECT title FROM hidden_shows", null).use { c ->
+                                while (c.moveToNext()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { savedHidden.add(it) }
                             }
-                            cur.close()
+                            oldDb.rawQuery("SELECT title, program_type, tier FROM category_overrides", null).use { c ->
+                                while (c.moveToNext()) savedCategories.add(Triple(c.getString(0), c.getString(1), c.getInt(2)))
+                            }
                         }
-                    } catch (ignored: Exception) {}
+                    } catch (e: Exception) {
+                        android.util.Log.w("TvGuideDatabase", "Could not read user choices from the old database: ${e.message}")
+                    }
                 }
 
                 dbFile.parentFile?.mkdirs()
@@ -163,16 +176,22 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                     }
                 }
 
-                if (savedHidden.isNotEmpty()) {
+                if (savedHidden.isNotEmpty() || savedCategories.isNotEmpty()) {
                     try {
-                        SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { newDb ->
-                            newDb.execSQL("CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)")
+                        SQLiteDatabase.openDatabase(dbFile.path, null, OPEN_FLAGS).use { newDb ->
+                            newDb.execSQL(CREATE_HIDDEN_SHOWS)
+                            newDb.execSQL(CREATE_CATEGORY_OVERRIDES)
                             for (title in savedHidden) {
-                                val cv = ContentValues().apply { put("title", title) }
-                                newDb.insertWithOnConflict("hidden_shows", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                                newDb.execSQL("INSERT OR IGNORE INTO hidden_shows (title) VALUES (?)", arrayOf<Any>(title))
                             }
+                            for ((title, type, tier) in savedCategories) {
+                                newDb.execSQL("INSERT OR REPLACE INTO category_overrides (title, program_type, tier) VALUES (?, ?, ?)", arrayOf<Any>(title, type, tier))
+                            }
+                            applyCategoryOverrides(newDb)
                         }
-                    } catch (ignored: Exception) {}
+                    } catch (e: Exception) {
+                        android.util.Log.w("TvGuideDatabase", "Could not restore user choices: ${e.message}")
+                    }
                 }
 
                 android.util.Log.i("TvGuideDatabase", "Preloaded database copied successfully: ${dbFile.length()} bytes")
@@ -262,6 +281,15 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             )
             """.trimIndent()
         )
+    }
+
+    override fun onOpen(db: SQLiteDatabase) {
+        super.onOpen(db)
+        // Added here, not only in onCreate, so existing and bundled databases get it too.
+        if (!db.isReadOnly) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_shows_title ON $TABLE_SHOWS(title)")
+            db.execSQL(CREATE_HIDDEN_SHOWS)
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -365,14 +393,14 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 SELECT s.channel_id, s.date, s.start_time, s.end_time, s.program_id, s.title, s.title_en, s.program_type,
                        COALESCE(p.poster, prog_title.poster, sh_p.poster, sh_t.poster) as poster,
                        COALESCE(p.overview, prog_title.overview, sh_p.overview, sh_t.overview) as overview,
-                       COALESCE(p.rating, prog_title.rating, sh_p.rating, sh_t.rating, '7.5') as rating,
+                       COALESCE(p.rating, prog_title.rating, sh_p.rating, sh_t.rating) as rating,
                        COALESCE(p.priority, prog_title.priority, sh_p.priority_tier, sh_t.priority_tier, 4) as priority,
                        COALESCE(sh_p.id, sh_t.id, 0) as show_id
                 FROM $TABLE_SCHEDULES s
                 LEFT JOIN $TABLE_PROGRAMS p ON s.program_id = p.program_id
-                LEFT JOIN $TABLE_PROGRAMS prog_title ON s.title = prog_title.title
+                LEFT JOIN $TABLE_PROGRAMS prog_title ON prog_title.rowid = $PROGRAM_BY_TITLE
                 LEFT JOIN $TABLE_SHOWS sh_p ON s.program_id = sh_p.program_id
-                LEFT JOIN $TABLE_SHOWS sh_t ON s.title = sh_t.title
+                LEFT JOIN $TABLE_SHOWS sh_t ON sh_t.id = $SHOW_BY_TITLE
                 WHERE (
                     (s.date = ? AND s.start_time <= ? AND (s.end_time > ? OR s.end_time < s.start_time))
                     OR
@@ -402,7 +430,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         programType = cursor.getString(7) ?: "movie",
                         poster = cursor.getString(8),
                         overview = cursor.getString(9),
-                        rating = cursor.getString(10) ?: "7.5",
+                        rating = cursor.getString(10),
                         priority = cursor.getInt(11),
                         showId = cursor.getLong(12)
                     )
@@ -411,11 +439,12 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             cursor.close()
         } catch (e: Exception) {
             android.util.Log.e("TvGuideDatabase", "getLiveNowSchedules error: ${e.message}", e)
-            copyPreloadedDatabaseIfNeeded(force = true)
+            copyPreloadedDatabaseIfNeeded()
         }
         return list
     }
 
+    // No window functions here: ROW_NUMBER() needs SQLite 3.25 (Android 11), and minSdk is 24.
     fun getUpNextSchedules(todayStr: String, tomorrowStr: String, nowTimeStr: String): List<ScheduleWithMeta> {
         val list = mutableListOf<ScheduleWithMeta>()
         try {
@@ -425,12 +454,11 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 SELECT s.channel_id, s.date, s.start_time, s.end_time, s.program_id, s.title, s.title_en, s.program_type,
                        COALESCE(p.poster, prog_title.poster, sh_p.poster, sh_t.poster) as poster,
                        COALESCE(p.overview, prog_title.overview, sh_p.overview, sh_t.overview) as overview,
-                       COALESCE(p.rating, prog_title.rating, sh_p.rating, sh_t.rating, '7.5') as rating,
+                       COALESCE(p.rating, prog_title.rating, sh_p.rating, sh_t.rating) as rating,
                        COALESCE(p.priority, prog_title.priority, sh_p.priority_tier, sh_t.priority_tier, 4) as priority,
                        COALESCE(sh_p.id, sh_t.id, 0) as show_id
                 FROM (
-                    SELECT channel_id, date, start_time, end_time, program_id, title, title_en, program_type,
-                           ROW_NUMBER() OVER (PARTITION BY channel_id ORDER BY date ASC, start_time ASC) as rn
+                    SELECT channel_id, MIN(date || ' ' || start_time) AS first_dt
                     FROM $TABLE_SCHEDULES
                     WHERE ((date = ? AND start_time > ?) OR (date = ?))
                       AND title NOT IN ('برنامج تلفزيوني', 'برنامج تليفزيوني', 'برنامج', 'منوعات', 'عرض')
@@ -439,12 +467,16 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                       AND title NOT LIKE '%بث ليلي%'
                       AND title NOT LIKE '%إعادة برامج%'
                       AND title NOT LIKE '%اعادة برامج%'
-                ) s
+                    GROUP BY channel_id
+                ) n
+                JOIN $TABLE_SCHEDULES s
+                  ON s.channel_id = n.channel_id
+                 AND s.date = substr(n.first_dt, 1, 10)
+                 AND s.start_time = substr(n.first_dt, 12)
                 LEFT JOIN $TABLE_PROGRAMS p ON s.program_id = p.program_id
-                LEFT JOIN $TABLE_PROGRAMS prog_title ON s.title = prog_title.title
+                LEFT JOIN $TABLE_PROGRAMS prog_title ON prog_title.rowid = $PROGRAM_BY_TITLE
                 LEFT JOIN $TABLE_SHOWS sh_p ON s.program_id = sh_p.program_id
-                LEFT JOIN $TABLE_SHOWS sh_t ON s.title = sh_t.title
-                WHERE s.rn = 1
+                LEFT JOIN $TABLE_SHOWS sh_t ON sh_t.id = $SHOW_BY_TITLE
                 ORDER BY s.date ASC, s.start_time ASC
             """.trimIndent()
             val cursor = db.rawQuery(sql, arrayOf(todayStr, nowTimeStr, tomorrowStr))
@@ -463,7 +495,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         programType = cursor.getString(7) ?: "movie",
                         poster = cursor.getString(8),
                         overview = cursor.getString(9),
-                        rating = cursor.getString(10) ?: "7.5",
+                        rating = cursor.getString(10),
                         priority = cursor.getInt(11),
                         showId = cursor.getLong(12)
                     )
@@ -476,7 +508,13 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         return list
     }
 
-    fun getShows(category: String?, search: String?, includePaid: Boolean, limit: Int = 150): List<ShowSummary> {
+    fun getShows(
+        category: String?,
+        search: String?,
+        includePaid: Boolean,
+        limit: Int = 150,
+        excludedChannelIds: Set<Long> = emptySet()
+    ): List<ShowSummary> {
         val list = mutableListOf<ShowSummary>()
         try {
             val db = readableDatabase
@@ -485,6 +523,15 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
 
             if (!includePaid) {
                 whereClauses.add("has_free_airings = 1")
+            }
+
+            val (today, nowTime) = cairoNow()
+            val notEnded = notEndedCondition(today, nowTime, excludedChannelIds)
+            // Browse lists only what can still be watched. Search keeps ended shows, and so does
+            // an offline app whose data has run out (better than an empty screen).
+            val hasCurrentData = (getMaxScheduleDate() ?: "") >= today
+            if (search.isNullOrBlank() && hasCurrentData) {
+                whereClauses.add("EXISTS (SELECT 1 FROM $TABLE_SCHEDULES s WHERE s.program_id = $TABLE_SHOWS.program_id AND $notEnded)")
             }
 
             // Exclude unnamed placeholder shows from browse recommendations
@@ -560,12 +607,40 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 )
             }
             cursor.close()
+            // The stored "nearest" columns date from the last sync; look it up as of now.
+            if (hasCurrentData) return list.map { withNearestAiring(db, it, notEnded) }
         } catch (e: Exception) {
             android.util.Log.e("TvGuideDatabase", "getShows error: ${e.message}", e)
-            copyPreloadedDatabaseIfNeeded(force = true)
+            copyPreloadedDatabaseIfNeeded()
         }
         return list
     }
+
+    /** Current Cairo date and time, the time zone every schedule row is stored in. */
+    private fun cairoNow(): Pair<String, String> {
+        val now = java.util.Date()
+        fun format(pattern: String) = java.text.SimpleDateFormat(pattern, java.util.Locale.US)
+            .apply { timeZone = TimezoneHelper.BASE_TZ }.format(now)
+        return format("yyyy-MM-dd") to format("HH:mm")
+    }
+
+    /** SQL condition on alias `s`: the airing is live or upcoming, on a channel the user can see. */
+    private fun notEndedCondition(today: String, nowTime: String, excludedChannelIds: Set<Long>): String {
+        val channels = if (excludedChannelIds.isEmpty()) "" else " AND s.channel_id NOT IN (${excludedChannelIds.joinToString(",")})"
+        return "(s.date > '$today' OR (s.date = '$today' AND (s.start_time >= '$nowTime' OR s.end_time > '$nowTime' OR s.end_time < s.start_time)))$channels"
+    }
+
+    private fun withNearestAiring(db: SQLiteDatabase, show: ShowSummary, notEnded: String): ShowSummary =
+        db.rawQuery(
+            "SELECT s.channel_id, s.date, s.start_time FROM $TABLE_SCHEDULES s WHERE s.program_id = ? AND $notEnded ORDER BY s.date, s.start_time LIMIT 1",
+            arrayOf(show.programId)
+        ).use { c ->
+            if (c.moveToFirst()) {
+                show.copy(nearestChannelId = c.getLong(0), nearestDate = c.getString(1), nearestTime = c.getString(2), nearestChannelName = null)
+            } else {
+                show.copy(nearestDate = null, nearestTime = null)
+            }
+        }
 
     fun getShowByIdOrProgramId(showId: Long?, programId: String?, title: String?): ShowSummary? {
         try {
@@ -660,7 +735,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                             priorityTier = if (pType == "movie") 1 else if (pType == "series") 2 else if (pType == "cartoon") 3 else 4,
                             poster = null,
                             overview = null,
-                            rating = "7.5",
+                            rating = null,
                             airingsCount = 1,
                             nearestDate = dt,
                             nearestTime = st,
@@ -689,7 +764,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             priorityTier = cursor.getInt(5),
             poster = cursor.getString(6),
             overview = cursor.getString(7),
-            rating = cursor.getString(8) ?: "7.5",
+            rating = cursor.getString(8),
             airingsCount = cursor.getInt(9),
             nearestDate = cursor.getString(10),
             nearestTime = cursor.getString(11),
@@ -723,11 +798,28 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 db.execSQL("UPDATE $TABLE_SHOWS SET program_type = ?, priority_tier = ? WHERE title = ?", arrayOf(canonicalCat, tier, title))
                 db.execSQL("UPDATE $TABLE_PROGRAMS SET program_type = ?, priority = ? WHERE title = ?", arrayOf(canonicalCat, tier, title))
                 db.execSQL("UPDATE $TABLE_SCHEDULES SET program_type = ? WHERE title = ?", arrayOf(canonicalCat, title))
+                db.execSQL(CREATE_CATEGORY_OVERRIDES)
+                db.execSQL("INSERT OR REPLACE INTO category_overrides (title, program_type, tier) VALUES (?, ?, ?)", arrayOf<Any>(title, canonicalCat, tier))
             }
             true
         } catch (e: Exception) {
             android.util.Log.e("TvGuideDatabase", "updateShowCategory error: ${e.message}", e)
             false
+        }
+    }
+
+    /** Synced data carries the published categories; put the user's own corrections back. */
+    private fun applyCategoryOverrides(db: SQLiteDatabase) {
+        db.execSQL(CREATE_CATEGORY_OVERRIDES)
+        db.rawQuery("SELECT title, program_type, tier FROM category_overrides", null).use { c ->
+            while (c.moveToNext()) {
+                val title = c.getString(0)
+                val type = c.getString(1)
+                val tier = c.getInt(2)
+                db.execSQL("UPDATE $TABLE_SHOWS SET program_type = ?, priority_tier = ? WHERE title = ?", arrayOf<Any>(type, tier, title))
+                db.execSQL("UPDATE $TABLE_PROGRAMS SET program_type = ?, priority = ? WHERE title = ?", arrayOf<Any>(type, tier, title))
+                db.execSQL("UPDATE $TABLE_SCHEDULES SET program_type = ? WHERE title = ?", arrayOf<Any>(type, title))
+            }
         }
     }
 
@@ -751,7 +843,6 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
     fun hideShow(title: String): Boolean {
         return try {
             val db = writableDatabase
-            db.execSQL("CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)")
             db.execSQL("INSERT OR REPLACE INTO hidden_shows (title) VALUES (?)", arrayOf(title.trim()))
             true
         } catch (e: Exception) {
@@ -764,7 +855,6 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         val set = mutableSetOf<String>()
         try {
             val db = readableDatabase
-            db.execSQL("CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)")
             val cursor = db.rawQuery("SELECT title FROM hidden_shows", null)
             while (cursor.moveToNext()) {
                 val t = cursor.getString(0)
@@ -785,11 +875,11 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 SELECT s.channel_id, s.date, s.start_time, s.end_time, s.program_id, s.title, s.title_en, s.program_type,
                        COALESCE(p.poster, prog_title.poster) as poster,
                        COALESCE(p.overview, prog_title.overview) as overview,
-                       COALESCE(p.rating, prog_title.rating, '7.5') as rating,
+                       COALESCE(p.rating, prog_title.rating) as rating,
                        COALESCE(p.priority, prog_title.priority, 4) as priority
                 FROM $TABLE_SCHEDULES s
                 LEFT JOIN $TABLE_PROGRAMS p ON s.program_id = p.program_id
-                LEFT JOIN $TABLE_PROGRAMS prog_title ON s.title = prog_title.title
+                LEFT JOIN $TABLE_PROGRAMS prog_title ON prog_title.rowid = $PROGRAM_BY_TITLE
                 WHERE (? IS NOT NULL AND s.program_id = ?) OR s.title = ?
                 ORDER BY s.date ASC, s.start_time ASC
             """.trimIndent()
@@ -807,7 +897,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         programType = cursor.getString(7) ?: "movie",
                         poster = cursor.getString(8),
                         overview = cursor.getString(9),
-                        rating = cursor.getString(10) ?: "7.5",
+                        rating = cursor.getString(10),
                         priority = cursor.getInt(11)
                     )
                 )
@@ -827,14 +917,14 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 SELECT s.channel_id, s.date, s.start_time, s.end_time, s.program_id, s.title, s.title_en, s.program_type,
                        COALESCE(p.poster, prog_title.poster, sh_p.poster, sh_t.poster) as poster,
                        COALESCE(p.overview, prog_title.overview, sh_p.overview, sh_t.overview) as overview,
-                       COALESCE(p.rating, prog_title.rating, sh_p.rating, sh_t.rating, '7.5') as rating,
+                       COALESCE(p.rating, prog_title.rating, sh_p.rating, sh_t.rating) as rating,
                        COALESCE(p.priority, prog_title.priority, sh_p.priority_tier, sh_t.priority_tier, 4) as priority,
                        COALESCE(sh_p.id, sh_t.id, 0) as show_id
                 FROM $TABLE_SCHEDULES s
                 LEFT JOIN $TABLE_PROGRAMS p ON s.program_id = p.program_id
-                LEFT JOIN $TABLE_PROGRAMS prog_title ON s.title = prog_title.title
+                LEFT JOIN $TABLE_PROGRAMS prog_title ON prog_title.rowid = $PROGRAM_BY_TITLE
                 LEFT JOIN $TABLE_SHOWS sh_p ON s.program_id = sh_p.program_id
-                LEFT JOIN $TABLE_SHOWS sh_t ON s.title = sh_t.title
+                LEFT JOIN $TABLE_SHOWS sh_t ON sh_t.id = $SHOW_BY_TITLE
                 WHERE s.channel_id = ?
                 ORDER BY s.date ASC, s.start_time ASC
             """.trimIndent()
@@ -852,7 +942,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         programType = cursor.getString(7) ?: "movie",
                         poster = cursor.getString(8),
                         overview = cursor.getString(9),
-                        rating = cursor.getString(10) ?: "7.5",
+                        rating = cursor.getString(10),
                         priority = cursor.getInt(11),
                         showId = cursor.getLong(12)
                     )
@@ -915,6 +1005,12 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                     affectedProgramIds.add(pid)
 
                     try {
+                        // The slot may have belonged to another program; its counts change too.
+                        db.rawQuery(
+                            "SELECT program_id FROM $TABLE_SCHEDULES WHERE channel_id = ? AND date = ? AND start_time = ?",
+                            arrayOf(chId.toString(), d, st)
+                        ).use { c -> if (c.moveToFirst()) c.getString(0)?.let { affectedProgramIds.add(it) } }
+
                         upsertStmt.clearBindings()
                         upsertStmt.bindLong(1, chId)
                         upsertStmt.bindString(2, d)
@@ -925,18 +1021,31 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         if (s.title_en != null) upsertStmt.bindString(7, s.title_en) else upsertStmt.bindNull(7)
                         upsertStmt.bindString(8, s.programType ?: "movie")
                         upsertStmt.executeInsert()
+                        upsertProgramFromAiring(db, pid, title, s)
                     } catch (e: Exception) {
                         android.util.Log.w("TvGuideDatabase", "Upsert error: ${e.message}")
                     }
                 }
             }
 
-            // 3. Incrementally update the derived shows table ONLY for affected programIds
+            // 3. Drop days outside the retention window
+            val cutoff = java.util.Calendar.getInstance(TimezoneHelper.BASE_TZ).run {
+                add(java.util.Calendar.DAY_OF_MONTH, -RETENTION_DAYS)
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = TimezoneHelper.BASE_TZ }.format(time)
+            }
+            db.rawQuery("SELECT DISTINCT program_id FROM $TABLE_SCHEDULES WHERE date < ?", arrayOf(cutoff)).use { c ->
+                while (c.moveToNext()) c.getString(0)?.let { affectedProgramIds.add(it) }
+            }
+            db.delete(TABLE_SCHEDULES, "date < ?", arrayOf(cutoff))
+
+            // 4. Incrementally update the derived shows table ONLY for affected programIds
             for (pid in affectedProgramIds) {
                 updateDerivedShow(db, pid, channelsMap)
             }
 
-            // 4. Update sync version
+            applyCategoryOverrides(db)
+
+            // 5. Update sync version
             val cv = ContentValues().apply {
                 put("key", "version")
                 put("value", delta.version.toString())
@@ -953,35 +1062,63 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
+    /** Adds the airing's program, or fills in a poster/overview the stored one lacks. */
+    private fun upsertProgramFromAiring(db: SQLiteDatabase, pid: String, title: String, s: RawScheduleItem) {
+        val poster = s.poster?.takeIf { it.isNotBlank() && !it.startsWith("data:") }
+        val type = s.programType ?: "movie"
+        val cv = ContentValues().apply {
+            put("program_id", pid)
+            put("title", title)
+            put("title_en", s.title_en)
+            put("program_type", type)
+            put("priority", CanonicalContentType.getPriority(type))
+            put("poster", poster)
+            put("overview", s.overview)
+            put("rating", s.rating)
+        }
+        val inserted = db.insertWithOnConflict(TABLE_PROGRAMS, null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+        if (inserted == -1L) {
+            db.execSQL(
+                "UPDATE $TABLE_PROGRAMS SET poster = COALESCE(NULLIF(poster, ''), ?), overview = COALESCE(NULLIF(overview, ''), ?) WHERE program_id = ?",
+                arrayOf<Any?>(poster, s.overview, pid)
+            )
+        }
+    }
+
     private fun updateDerivedShow(db: SQLiteDatabase, programId: String, channelsMap: Map<Long, Channel>) {
         try {
             val c = db.rawQuery(
-                "SELECT COUNT(*), MIN(date || ' ' || start_time), MIN(channel_id), title, title_en, program_type FROM $TABLE_SCHEDULES WHERE program_id = ? GROUP BY program_id",
+                "SELECT channel_id, date, start_time, title, title_en, program_type FROM $TABLE_SCHEDULES WHERE program_id = ? ORDER BY date, start_time",
                 arrayOf(programId)
             )
-            if (!c.moveToFirst() || c.getInt(0) == 0) {
+            if (!c.moveToFirst()) {
                 c.close()
                 db.execSQL("DELETE FROM $TABLE_SHOWS WHERE program_id = ?", arrayOf(programId))
                 return
             }
 
-            val airingsCount = c.getInt(0)
-            val firstDt = c.getString(1) ?: ""
-            val sampleChId = c.getLong(2)
+            val airingsCount = c.count
+            val sampleChId = c.getLong(0)
+            val nearestDate = c.getString(1) ?: ""
+            val nearestTime = c.getString(2) ?: ""
             val title = c.getString(3) ?: ""
             val titleEn = c.getString(4)
             val ptype = c.getString(5) ?: "movie"
+            var hasFreeChannel = false
+            do {
+                if (channelsMap[c.getLong(0)]?.isPaidChannel != true) hasFreeChannel = true
+            } while (!hasFreeChannel && c.moveToNext())
             c.close()
 
             var poster: String? = null
             var overview: String? = null
-            var rating: String? = "7.5"
+            var rating: String? = null
             var priority = 4
             val progCur = db.rawQuery("SELECT poster, overview, rating, priority FROM $TABLE_PROGRAMS WHERE program_id = ? LIMIT 1", arrayOf(programId))
             if (progCur.moveToFirst()) {
                 poster = progCur.getString(0)
                 overview = progCur.getString(1)
-                rating = progCur.getString(2) ?: "7.5"
+                rating = progCur.getString(2)
                 priority = progCur.getInt(3)
             } else {
                 val classified = ContentClassifier.classify(title, titleEn, ptype, channelsMap[sampleChId]?.displayName)
@@ -989,15 +1126,13 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             }
             progCur.close()
 
-            val nearestDate = if (firstDt.length >= 10) firstDt.substring(0, 10) else ""
-            val nearestTime = if (firstDt.length >= 16) firstDt.substring(11, 16) else ""
             val ch = channelsMap[sampleChId]
             if (poster.isNullOrBlank() || poster.startsWith("data:")) {
                 poster = ch?.logoUrl
             }
             val nearestChannelName = ch?.displayName ?: ch?.nameAr ?: "قناة"
-            val isPaidOnly = if (ch?.isPaidChannel == true) 1 else 0
-            val hasFree = if (isPaidOnly == 1) 0 else 1
+            val hasFree = if (hasFreeChannel) 1 else 0
+            val isPaidOnly = 1 - hasFree
 
             val titleNorm = ArabicSearchHelper.normalizeArabic(title)
             val titleEnNorm = ArabicSearchHelper.normalizeArabic(titleEn)
@@ -1023,7 +1158,10 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                 put("title_en_norm", titleEnNorm)
                 put("channel_norm", chNorm)
             }
-            db.insertWithOnConflict(TABLE_SHOWS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            // Update in place so the show keeps its id (screens and links refer to it).
+            if (db.update(TABLE_SHOWS, cv, "program_id = ?", arrayOf(programId)) == 0) {
+                db.insertWithOnConflict(TABLE_SHOWS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            }
         } catch (e: Exception) {
             android.util.Log.e("TvGuideDatabase", "updateDerivedShow error: ${e.message}", e)
         }
@@ -1068,7 +1206,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                         put("priority", CanonicalContentType.getPriority(s.programType ?: "movie"))
                         put("poster", s.poster)
                         put("overview", s.overview)
-                        put("rating", s.rating ?: "7.5")
+                        put("rating", s.rating)
                     }
                     db.insertWithOnConflict(TABLE_PROGRAMS, null, cvProg, SQLiteDatabase.CONFLICT_IGNORE)
                 }
@@ -1100,6 +1238,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             for (pid in distinctPids) {
                 updateDerivedShow(db, pid, channelsMap)
             }
+            applyCategoryOverrides(db)
 
             val cv = ContentValues().apply {
                 put("key", "version")

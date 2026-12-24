@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, List
 
-from collectors.timeutil import epoch_ms_to_cairo
+from collectors.timeutil import cairo_now, epoch_ms_to_cairo
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -122,7 +122,7 @@ class OSNCollector:
         Dynamically probes OSN API to find the furthest future date returned by the server.
         No hardcoded limit: expands until the maximum returned timestamp stops increasing.
         """
-        now = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        now = cairo_now().replace(hour=0, minute=0, second=0, microsecond=0)
         step_days = 5
         current_days = 5
         last_max_ts = 0
@@ -159,7 +159,7 @@ class OSNCollector:
             print("❌ No OSN channels found.")
             return []
 
-        now = datetime.now()
+        now = cairo_now()
         start_dt = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
         # Dynamic discovery of max future date if not explicitly passed
@@ -316,7 +316,7 @@ def osn_program_type(prog: Dict[str, Any]) -> Any:
 
 
 def run_collector() -> Dict[str, Any]:
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = cairo_now().strftime("%Y-%m-%d")
     collector = OSNCollector()
     try:
         channels = collector.fetch_channels()

@@ -48,16 +48,12 @@ fun AllShowsTabView(
     onMovieClick: (Long) -> Unit,
     onChannelClick: (Long) -> Unit
 ) {
+    // The data has four types (movie, series, cartoon, other), so only these can differ.
     val categories = listOf(
-        "all" to "الكل (${movies.size})",
+        "all" to "الكل",
         "movie" to "🎬 أفلام",
         "series" to "📺 مسلسلات",
-        "documentary" to "🌍 وثائقيات",
-        "sports" to "⚽ رياضة",
-        "news" to "📰 أخبار",
         "kids" to "🧸 أطفال",
-        "religious" to "🕌 إسلامية",
-        "theatre" to "🎭 مسرحيات",
         "program" to "🎙️ برامج ومنوعات"
     )
 
@@ -177,7 +173,7 @@ fun MoviePosterCardGrid3(
                     val dateLabel = when (nearest.date) {
                         todayStr -> "اليوم"
                         tomorrowStr -> "غداً"
-                        else -> nearest.date.replace("2026-", "")
+                        else -> nearest.date.substringAfter("-") // MM-dd
                     }
 
                     Surface(

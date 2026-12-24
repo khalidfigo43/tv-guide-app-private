@@ -137,10 +137,14 @@ class MainActivity : ComponentActivity() {
                             isRefreshing = uiState.isRefreshing,
                             onRefreshClick = {
                                 Toast.makeText(context, "جاري فحص وتحديث جداول العروض...", Toast.LENGTH_SHORT).show()
-                                viewModel.refreshSchedules { updated ->
+                                viewModel.refreshSchedules { result ->
                                     Toast.makeText(
                                         context,
-                                        if (updated) "تم تحديث جداول العروض بنجاح 🔄" else "جداول العروض محدثة بالفعل ✅",
+                                        when (result) {
+                                            com.tvguide.app.data.repository.SyncResult.UPDATED -> "تم تحديث جداول العروض بنجاح 🔄"
+                                            com.tvguide.app.data.repository.SyncResult.UP_TO_DATE -> "جداول العروض محدثة بالفعل ✅"
+                                            com.tvguide.app.data.repository.SyncResult.FAILED -> "تعذر تحديث الجداول. تأكد من الاتصال بالإنترنت وحاول مرة أخرى."
+                                        },
                                         Toast.LENGTH_SHORT
                                     ).show()
                                 }

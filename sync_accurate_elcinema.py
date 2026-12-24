@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
+from collectors.timeutil import cairo_now
 
 ELCINEMA_BASE = "https://elcinema.com"
 HEADERS = {
@@ -50,6 +51,28 @@ def elcinema_program_type(classes, box_text):
     return None
 
 
+MONTHS = {name: i for i, names in enumerate((
+    ("يناير",), ("فبراير",), ("مارس",), ("أبريل", "ابريل", "إبريل"), ("مايو",), ("يونيو", "يونيه"),
+    ("يوليو", "يوليه"), ("أغسطس", "اغسطس"), ("سبتمبر",), ("أكتوبر", "اكتوبر"), ("نوفمبر",), ("ديسمبر",),
+), 1) for name in names}
+
+
+def parse_day_header(text, today_str):
+    """"الخميس 24 ديسمبر" -> "2026-12-24", in the year that puts it closest to today."""
+    m = re.search(r"(\d{1,2})\s+(\S+)", text or "")
+    month = MONTHS.get(m.group(2)) if m else None
+    if not month:
+        return None
+    today = datetime.strptime(today_str, "%Y-%m-%d")
+    candidates = []
+    for year in (today.year - 1, today.year, today.year + 1):
+        try:
+            candidates.append(datetime(year, month, int(m.group(1))))
+        except ValueError:
+            pass
+    return min(candidates, key=lambda d: abs(d - today)).strftime("%Y-%m-%d") if candidates else None
+
+
 def fetch_channel_schedule(cid, today_str):
     url = f"{ELCINEMA_BASE}/tvguide/{cid}/"
     html = ""
@@ -66,11 +89,18 @@ def fetch_channel_schedule(cid, today_str):
     if not html:
         return []
 
-    soup = BeautifulSoup(html, "html.parser")
-    boxes = soup.find_all("div", class_=re.compile(r"boxed-category-\d+"))
-    items = []
+    return parse_channel_page(html, today_str)
 
-    for box in boxes:
+
+def parse_channel_page(html, today_str):
+    soup = BeautifulSoup(html, "html.parser")
+    items = []
+    page_date = None
+
+    for box in soup.find_all("div", class_=re.compile(r"^dates$|boxed-category-\d+")):
+        if "dates" in (box.get("class") or []):
+            page_date = parse_day_header(box.get_text(" ", strip=True), today_str)
+            continue
         box_text = re.sub(r"\s+", " ", box.text).strip()
         time_text = ""
         for tag in box.find_all(["li", "span", "p", "div"]):
@@ -138,6 +168,7 @@ def fetch_channel_schedule(cid, today_str):
             "programType": elcinema_program_type(box.get("class") or [], box_text),
             "startTime": parsed_time,
             "raw_time": time_text,
+            "page_date": page_date,
             "duration_min": duration_min,
             "poster": poster
         })
@@ -165,7 +196,9 @@ def fetch_channel_schedule(cid, today_str):
     for it in items:
         sh, sm = map(int, it["startTime"].split(":"))
         cur_mins = sh * 60 + sm
-        if cur_mins < last_time_mins:
+        if it["page_date"]:
+            current_date_obj = datetime.strptime(it["page_date"], "%Y-%m-%d")
+        elif cur_mins < last_time_mins:
             current_date_obj += timedelta(days=1)
         last_time_mins = cur_mins
 
@@ -195,7 +228,7 @@ def scrape_channel_task(ch_id, ch_name, el_id, today_str):
 
 
 def run_collector(max_workers: int = 8) -> dict:
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = cairo_now().strftime("%Y-%m-%d")
     print("=" * 80)
     print("RUNNING DYNAMIC ELCINEMA MULTI-CHANNEL COLLECTOR")
     print("=" * 80)

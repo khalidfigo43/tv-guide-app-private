@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collectors.align import find_offset, shift
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
+from collectors.timeutil import CAIRO_TZ, cairo_now
 
 
 _CHANNEL_LOGOS = {
@@ -230,6 +232,44 @@ def run_all_collectors() -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]
         }
 
     return fresh_items, collector_reports
+
+
+def align_collector_clocks(
+    fresh_items: List[Dict[str, Any]], reports: Dict[str, Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Moves ElCinema and Rotana to Cairo time.
+
+    ElCinema shows times in a zone it picks from the visitor's IP, so CI sees other hours
+    than a visitor in Cairo. The broadcasters' own schedules (Shahid, beIN) carry real
+    timestamps, and ElCinema lists the same channels, which gives the difference.
+    ElCinema is left out of a run where the difference cannot be established: a missing
+    day keeps its earlier data, a wrong one misleads every viewer.
+    """
+    owners = [i for i in fresh_items if i.get("source") in OWNER_SOURCES]
+    elcinema = [i for i in fresh_items if i.get("source") == "elcinema_live"]
+    rotana = [i for i in fresh_items if i.get("source") == "rotana"]
+
+    if elcinema:
+        offset = find_offset(elcinema, owners)
+        reports.setdefault("elcinema", {})["clock_offset_minutes"] = offset
+        if offset is None:
+            print(f"❌ ElCinema clock could not be verified; ignoring its {len(elcinema)} broadcasts this run")
+            reports["elcinema"]["status"] = "CLOCK_UNVERIFIED"
+            fresh_items = [i for i in fresh_items if i.get("source") != "elcinema_live"]
+            elcinema = []
+        else:
+            print(f"[*] ElCinema clock is {offset:+d} min from Cairo; corrected")
+            shift(elcinema, -offset)
+
+    if rotana:
+        offset = find_offset(rotana, elcinema)
+        if offset is None:
+            # The Rotana page is in UTC.
+            offset = -int(cairo_now().replace(tzinfo=CAIRO_TZ).utcoffset().total_seconds() // 60)
+        reports.setdefault("rotana", {})["clock_offset_minutes"] = offset
+        print(f"[*] Rotana clock is {offset:+d} min from Cairo; corrected")
+        shift(rotana, -offset)
+    return fresh_items
 
 
 def normalize_schedule_key(item: Dict[str, Any]) -> Tuple[Any, str, str]:
@@ -516,6 +556,62 @@ def merge_and_upsert_schedules(
     return result_list, stats
 
 
+def _norm_name(text: Any) -> str:
+    s = re.sub(r"[أإآ]", "ا", str(text or "").lower()).replace("ة", "ه").replace("ى", "ي")
+    s = re.sub(r"\bام بي سي\b", "mbc", s)
+    s = re.sub(r"\b(hd|قناه|tv|تلفزيون)\b", " ", s)
+    return re.sub(r"[^\w]+", "", s)
+
+
+def drop_channel_name_fillers(
+    schedules: List[Dict[str, Any]], catalog_by_id: Dict[Any, Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Removes slots titled with the channel's own name ("MBC 1" on MBC 1).
+
+    OSN sends these hourly for days it has no programme data for. News channels are
+    left alone: there the channel name is the real title of rolling coverage.
+    """
+    def is_filler(s: Dict[str, Any]) -> bool:
+        ch = catalog_by_id.get(s.get("channelId")) or {}
+        if ch.get("category") == "news":
+            return False
+        title = _norm_name(s.get("title"))
+        return bool(title) and title in {_norm_name(ch.get(k)) for k in ("name", "name_ar", "name_en")}
+
+    kept = [s for s in schedules if not is_filler(s)]
+    if len(kept) != len(schedules):
+        print(f"[*] Dropped {len(schedules) - len(kept)} filler slots titled with the channel's own name")
+    return kept
+
+
+def trim_overlaps(schedules: List[Dict[str, Any]]) -> int:
+    """Ends a broadcast when the next one on its channel starts. Returns how many were trimmed."""
+    by_channel: Dict[Any, List[Tuple[datetime, Dict[str, Any]]]] = {}
+    for s in schedules:
+        try:
+            start = datetime.strptime(f"{s.get('date')} {s.get('startTime')}", "%Y-%m-%d %H:%M")
+        except ValueError:
+            continue
+        by_channel.setdefault(s.get("channelId"), []).append((start, s))
+
+    trimmed = 0
+    for rows in by_channel.values():
+        rows.sort(key=lambda r: r[0])
+        for (start, cur), (next_start, _) in zip(rows, rows[1:]):
+            if not cur.get("endTime") or next_start == start:
+                continue
+            try:
+                end = datetime.strptime(f"{cur['date']} {cur['endTime']}", "%Y-%m-%d %H:%M")
+            except ValueError:
+                continue
+            if end <= start:
+                end += timedelta(days=1)
+            if end > next_start:
+                cur["endTime"] = next_start.strftime("%H:%M")
+                trimmed += 1
+    return trimmed
+
+
 def drop_unknown_channels(
     schedules: List[Dict[str, Any]], catalog_by_id: Dict[Any, Dict[str, Any]]
 ) -> List[Dict[str, Any]]:
@@ -649,6 +745,7 @@ def main():
 
     # 3. Run collectors
     fresh_items, collector_reports = run_all_collectors()
+    fresh_items = align_collector_clocks(fresh_items, collector_reports)
 
     # 4. Merge and upsert
     merged_schedules, merge_stats = merge_and_upsert_schedules(
@@ -661,6 +758,8 @@ def main():
     # 5a. Drop broadcasts the app cannot show, and exact duplicate slots
     merged_schedules = drop_unknown_channels(merged_schedules, catalog_by_id)
     merged_schedules = dedupe_slots(merged_schedules)
+    merged_schedules = drop_channel_name_fillers(merged_schedules, catalog_by_id)
+    print(f"[*] Trimmed {trim_overlaps(merged_schedules)} overlapping end times")
 
     # 5. Validate
     validation_res = validate_schedules(
@@ -810,22 +909,15 @@ def main():
 
     # Generate Delta
     from scripts.generate_delta import generate_delta
-    prev_schedules_file = Path("data/schedules_prev.json")
-    prev_schedules = []
-    if prev_schedules_file.exists():
-        try:
-            with open(prev_schedules_file, "r", encoding="utf-8") as f:
-                prev_schedules = json.load(f)
-        except Exception:
-            pass
-
-    active_channel_dates = set((it.get("channelId"), it.get("date")) for it in fresh_items if it.get("channelId") and it.get("date"))
-    delta = generate_delta(prev_schedules, minimized_schedules, prev_version, curr_version, active_channel_dates=active_channel_dates)
+    # The baseline read at startup is exactly what prev_version published: schedules.json and
+    # metadata.json are committed together. (schedules_prev.json never was, so CI compared
+    # against a months-old file and every delta re-sent everything and deleted nothing.)
+    delta = generate_delta(existing_schedules, minimized_schedules, prev_version, curr_version)
     deltas_dir = Path("data/deltas")
     deltas_dir.mkdir(parents=True, exist_ok=True)
     delta_filename = f"delta_{prev_version}_to_{curr_version}.json"
     delta_path = deltas_dir / delta_filename
-    delta_path.write_text(json.dumps(delta, ensure_ascii=False, indent=2), encoding="utf-8")
+    delta_path.write_text(json.dumps(delta, ensure_ascii=False), encoding="utf-8")
 
     metadata = {
         "version": curr_version,
@@ -872,7 +964,6 @@ def main():
     (data_dir / "programs.json").write_text(programs_content, encoding="utf-8")
     (data_dir / "metadata.json").write_text(meta_content, encoding="utf-8")
     (data_dir / "channels.json").write_text(channels_content, encoding="utf-8")
-    (data_dir / "schedules_prev.json").write_text(json_content, encoding="utf-8")
 
     # schedules/programs ship inside tvguide_preloaded.db; app fetches fresh data online.
     (assets_dir / "metadata.json").write_text(meta_content, encoding="utf-8")

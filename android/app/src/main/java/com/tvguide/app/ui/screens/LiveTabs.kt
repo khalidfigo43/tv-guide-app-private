@@ -40,9 +40,36 @@ import com.tvguide.app.util.TimezoneHelper
 import java.util.Calendar
 
 
+/** Shown in place of a blank grid, e.g. on first launch before the schedules are downloaded. */
+@Composable
+private fun EmptyScheduleMessage(isRefreshing: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 48.dp, horizontal = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = if (isRefreshing) "جاري تحميل أحدث الجداول..." else "لا توجد مواعيد متاحة الآن",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = Color.White,
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = if (isRefreshing) "لحظات وتظهر المواعيد هنا." else "تأكد من الاتصال بالإنترنت، ثم اضغط زر التحديث لتحميل أحدث الجداول.",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
 @Composable
 fun LiveNowTabView(
     items: List<NowAiringItem>,
+    isRefreshing: Boolean,
     onItemClick: (Long) -> Unit,
     onChannelClick: (Long) -> Unit
 ) {
@@ -67,6 +94,10 @@ fun LiveNowTabView(
                     color = TextSecondary
                 )
             }
+        }
+
+        if (items.isEmpty()) {
+            item(span = { GridItemSpan(3) }) { EmptyScheduleMessage(isRefreshing) }
         }
 
         items(items) { item ->
@@ -195,6 +226,7 @@ fun LiveCardGrid3(item: NowAiringItem, onClick: () -> Unit) {
 @Composable
 fun UpNextTabView(
     items: List<NextAiringItem>,
+    isRefreshing: Boolean,
     onItemClick: (Long) -> Unit,
     onChannelClick: (Long) -> Unit
 ) {
@@ -219,6 +251,10 @@ fun UpNextTabView(
                     color = TextSecondary
                 )
             }
+        }
+
+        if (items.isEmpty()) {
+            item(span = { GridItemSpan(3) }) { EmptyScheduleMessage(isRefreshing) }
         }
 
         items(items) { item ->

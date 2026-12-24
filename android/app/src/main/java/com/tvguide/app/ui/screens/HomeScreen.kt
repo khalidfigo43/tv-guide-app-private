@@ -123,11 +123,13 @@ fun HomeScreen(
                 when (selectedTab) {
                     AppTab.LIVE_NOW -> LiveNowTabView(
                         items = nowAiring,
+                        isRefreshing = isRefreshing,
                         onItemClick = onMovieClick,
                         onChannelClick = onChannelClick
                     )
                     AppTab.UP_NEXT -> UpNextTabView(
                         items = nextAiring,
+                        isRefreshing = isRefreshing,
                         onItemClick = onMovieClick,
                         onChannelClick = onChannelClick
                     )
