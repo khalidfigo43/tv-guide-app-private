@@ -82,21 +82,16 @@ object PosterResolver {
         "^(?:نشر[ةه]|موجز|اخبار|أخبار|الأخبار|الاخبار|عناوين|حصاد|تغطي[ةه]|بث مباشر|مباشر|فاصل|قرآن|القرآن|اذان|أذان|news|bulletin|headlines|live)",
         RegexOption.IGNORE_CASE
     )
-    // A kind of programme or an episode number on its own ("فيلم عربي", "الحلقة 23").
-    private val GENERIC_NAME = Regex("^(?:(?:ال)?حلقة\\s*\\d+|عربي|عربية|أجنبي|اجنبي|أجنبية|هندي|تركي|وثائقي|وثائقية|كوميدي|قصير|دراما|عادي|ديني|دينية|غنائي|غنائية|تلفزيوني|متنوع|متنوعة|منوعات|كرتون|فقرة غنائية|فترة دينية)$")
     private val KIND_PREFIX = Regex("^(?:مسلسل|فيلم|أفلام|برنامج|مسرحية|عرض|سهرة)\\s+")
     private val REPEAT_SUFFIX = Regex("\\s*[-–(\\[]\\s*(?:إعاد[ةه]|اعاد[ةه]|repeat|rerun)\\s*[)\\]]?\\s*$", RegexOption.IGNORE_CASE)
 
     private fun withoutKindPrefix(title: String): String =
         title.replace(REPEAT_SUFFIX, "").trim().replace(KIND_PREFIX, "").trim()
 
-    /** The source did not name the programme: "فيلم عربي", "وثائقي", "الحلقة 23". */
-    fun namesOnlyAKind(title: String): Boolean = GENERIC_NAME.matches(withoutKindPrefix(title))
-
     internal fun searchableTitle(title: String): String? {
         val t = withoutKindPrefix(title)
         if (t.length < 3) return null
-        if (GENERIC_TITLE.containsMatchIn(t) || GENERIC_NAME.matches(t)) return null
+        if (GENERIC_TITLE.containsMatchIn(t) || TitleRules.isUnnamed(title)) return null
         return t
     }
 

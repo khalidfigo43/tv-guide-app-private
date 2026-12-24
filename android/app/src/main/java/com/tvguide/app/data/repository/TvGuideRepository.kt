@@ -192,7 +192,7 @@ class TvGuideRepository(
     }
 
     fun isGenericOrUnnamedShow(title: String?): Boolean {
-        if (title.isNullOrBlank() || PosterResolver.namesOnlyAKind(title)) return true
+        if (title.isNullOrBlank() || com.tvguide.app.util.TitleRules.isUnnamed(title)) return true
         val norm = ArabicSearchHelper.normalizeArabic(title.trim().lowercase())
         if (norm == "برنامج تلفزيوني" || norm == "برنامج تليفزيوني" || norm == "برنامج" || norm == "منوعات" || norm == "عرض") return true
         if (norm.startsWith("برامج ") || norm.startsWith("برنامج ") || norm.startsWith("فقره ") || norm.startsWith("فقرة ")) return true

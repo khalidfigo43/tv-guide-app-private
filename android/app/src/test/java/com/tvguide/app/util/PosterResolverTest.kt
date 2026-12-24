@@ -41,12 +41,6 @@ class PosterResolverTest {
     }
 
     @Test
-    fun namesOnlyAKind_isNotTrueForRealTitlesOrNews() {
-        listOf("فيلم عربي", "وثائقي", "أفلام أجنبية", "الحلقة 23").forEach { assertTrue(it, PosterResolver.namesOnlyAKind(it)) }
-        listOf("الأخبار", "الفرح", "122", "عربي أنا", "حلقة الراقصة").forEach { assertFalse(it, PosterResolver.namesOnlyAKind(it)) }
-    }
-
-    @Test
     fun searchableTitle_skipsGenericAndStripsRepeat() {
         assertNull(PosterResolver.searchableTitle("نشرة الأخبار"))
         assertNull(PosterResolver.searchableTitle("موجز الأخبار"))

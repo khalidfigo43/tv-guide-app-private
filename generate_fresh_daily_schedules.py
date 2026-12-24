@@ -57,6 +57,8 @@ def is_generic_title(title: Any) -> bool:
 
 # A source with more unnamed airings than this has probably changed its data format.
 MAX_UNNAMED_SHARE = 0.05
+# ElCinema normally leaves about a sixth of its slots as "برنامج تلفزيوني".
+USUAL_UNNAMED_SHARE = {"elcinema_live": 0.30}
 SOURCE_REPORTS = {"elcinema_live": "elcinema", "osn_official_api": "osn"}
 
 
@@ -64,7 +66,7 @@ def report_unnamed(counts: Dict[str, Tuple[int, int]], reports: Dict[str, Dict[s
     for source, (unnamed, total) in sorted(counts.items()):
         reports.setdefault(SOURCE_REPORTS.get(source, source), {})["unnamed_count"] = unnamed
         print(f"[*] {source}: {unnamed}/{total} airings without a programme name")
-        if unnamed >= 20 and unnamed > total * MAX_UNNAMED_SHARE:
+        if unnamed >= 20 and unnamed > total * USUAL_UNNAMED_SHARE.get(source, MAX_UNNAMED_SHARE):
             print(f"::warning::{source} sent {unnamed}/{total} airings without a programme name; check its collector")
 
 
