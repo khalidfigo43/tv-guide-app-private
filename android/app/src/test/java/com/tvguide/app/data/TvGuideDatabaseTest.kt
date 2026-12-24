@@ -135,6 +135,17 @@ class TvGuideDatabaseTest {
     }
 
     @Test
+    fun userChoices_surviveDatabaseReplacement() {
+        db.applyFullSnapshot(listOf(airing(1, day(1), "10:00", "11:00", "عمل", "w")), null, 200, channels)
+        db.hideShow("مخفي")
+        db.updateShowCategory(null, "عمل", "movie")
+        db.copyPreloadedDatabaseIfNeeded(force = true)
+        assertTrue("مخفي" in db.getHiddenShows())
+        db.applyFullSnapshot(listOf(airing(1, day(1), "10:00", "11:00", "عمل", "w")), null, 201, channels)
+        assertEquals("movie", db.getChannelFullSchedule(1).single().programType)
+    }
+
+    @Test
     fun userCategory_survivesFullAndDeltaSync() {
         val rows = listOf(airing(1, day(1), "10:00", "11:00", "عمل", "w"))
         db.applyFullSnapshot(rows, null, 200, channels)

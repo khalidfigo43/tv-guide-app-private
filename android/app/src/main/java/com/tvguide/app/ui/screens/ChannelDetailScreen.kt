@@ -107,7 +107,9 @@ fun ChannelDetailScreen(
 
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val liveIndex = remember(schedule) {
-        schedule.indexOfFirst { calculateAiringStatus(it) == AiringStatus.LIVE }
+        // Open at what is on now, or at the next airing when nothing is.
+        val live = schedule.indexOfFirst { calculateAiringStatus(it) == AiringStatus.LIVE }
+        if (live != -1) live else schedule.indexOfFirst { calculateAiringStatus(it) == AiringStatus.UPCOMING }
     }
     val groupedSchedule = remember(schedule) {
         schedule.groupBy { it.date ?: "اليوم" }
@@ -116,7 +118,8 @@ fun ChannelDetailScreen(
     LaunchedEffect(schedule, liveIndex) {
         if (liveIndex != -1) {
             listState.scrollToItem(
-                index = (2 + liveIndex).coerceAtLeast(0),
+                // 2 cards on top, plus one date header per day up to this airing.
+                index = 2 + liveIndex + schedule.take(liveIndex + 1).distinctBy { it.date }.size,
                 scrollOffset = -220
             )
         }

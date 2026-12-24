@@ -81,7 +81,8 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
         // nothing to show for today (first launch, or long offline): then it starts at once.
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (repository.hasSchedulesForToday()) delay(8000)
+                val urgent = !repository.hasSchedulesForToday()
+                if (urgent) _uiState.value = _uiState.value.copy(isRefreshing = true) else delay(8000)
                 val t5SyncStart = System.currentTimeMillis()
                 android.util.Log.i("TvGuideStartup", "T5: Background sync started at +${t5SyncStart - t0ProcessStart}ms from launch")
                 val updated = repository.syncLatestSchedulesOnline(force = false)
@@ -89,6 +90,8 @@ class TvGuideViewModel(application: Application) : AndroidViewModel(application)
                 android.util.Log.i("TvGuideStartup", "T6: Background sync finished in ${t6SyncEnd - t5SyncStart}ms (updated=$updated)")
             } catch (e: Throwable) {
                 android.util.Log.w("TvGuideStartup", "Background sync completed safely: ${e.message}")
+            } finally {
+                _uiState.value = _uiState.value.copy(isRefreshing = false)
             }
         }
     }

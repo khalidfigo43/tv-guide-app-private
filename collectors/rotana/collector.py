@@ -7,6 +7,8 @@ from pathlib import Path
 import requests
 from bs4 import BeautifulSoup
 
+from collectors.timeutil import cairo_now
+
 
 BASE_URL = "https://rotana.net/ar/streams"
 
@@ -106,10 +108,8 @@ def parse_schedule(html, channel_id, channel_name):
         if not title:
             continue
 
-        # Times are published exactly as shown on the Rotana page.
-        # NOTE: an earlier "+3h UTC conversion" here never ran (timedelta was not
-        # imported, so the NameError was swallowed). Behaviour is kept unchanged on
-        # purpose until the page's time zone is verified against a live broadcast.
+        # Kept exactly as shown on the Rotana page (UTC). The pipeline moves them to
+        # Cairo time: see align_collector_clocks().
         local_date = current_date
         local_start_time = start_time
 
@@ -237,7 +237,7 @@ ROTANA_TO_CATALOG_ID = {
 
 
 def run_collector():
-    today_str = datetime.now().strftime("%Y-%m-%d")
+    today_str = cairo_now().strftime("%Y-%m-%d")
     all_programs = []
     failed_channels = []
     successful_channels = 0

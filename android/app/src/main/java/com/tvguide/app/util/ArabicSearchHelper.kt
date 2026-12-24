@@ -2,6 +2,12 @@ package com.tvguide.app.util
 
 object ArabicSearchHelper {
 
+    // Compiled once: a sync normalizes tens of thousands of strings.
+    private val TASHKEEL = Regex("[\\u064B-\\u065F\\u0670]")
+    private val ALEF_FORMS = Regex("[أإآٱ]")
+    private val YA_FORMS = Regex("[ىئ]")
+    private val PUNCT_OR_SPACE = Regex("[\\p{Punct}\\s]+")
+
     /**
      * Normalizes Arabic text by unifying letters with various forms (hamza, ta marbuta, etc.)
      * and removing all diacritics / tashkeel for resilient approximate searching.
@@ -12,19 +18,19 @@ object ArabicSearchHelper {
         var text = input.trim().lowercase()
 
         // 1. Remove Tashkeel / Harakat (Fatha, Damma, Kasra, Sukun, Tanwin, Shadda, etc.)
-        text = text.replace(Regex("[\\u064B-\\u065F\\u0670]"), "")
+        text = text.replace(TASHKEEL, "")
 
         // 2. Remove Tatweel (Kashida)
         text = text.replace("\u0640", "")
 
         // 3. Normalize Alef forms (أ, إ, آ, ٱ -> ا)
-        text = text.replace(Regex("[أإآٱ]"), "ا")
+        text = text.replace(ALEF_FORMS, "ا")
 
         // 4. Normalize Ta Marbuta (ة -> ه)
         text = text.replace("ة", "ه")
 
         // 5. Normalize Ya and Alef Maqsura (ى, ئ -> ي)
-        text = text.replace(Regex("[ىئ]"), "ي")
+        text = text.replace(YA_FORMS, "ي")
 
         // 6. Normalize Waw with Hamza (ؤ -> و)
         text = text.replace("ؤ", "و")
@@ -36,7 +42,7 @@ object ArabicSearchHelper {
             .replace("ژ", "ز")
 
         // 8. Normalize punctuation and multiple spaces
-        text = text.replace(Regex("[\\p{Punct}\\s]+"), " ")
+        text = text.replace(PUNCT_OR_SPACE, " ")
 
         return text.trim()
     }

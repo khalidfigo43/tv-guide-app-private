@@ -16,7 +16,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from collectors.align import find_offset, shift
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
+from collectors.timeutil import CAIRO_TZ, cairo_now
 
 
 _CHANNEL_LOGOS = {
@@ -230,6 +232,44 @@ def run_all_collectors() -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]
         }
 
     return fresh_items, collector_reports
+
+
+def align_collector_clocks(
+    fresh_items: List[Dict[str, Any]], reports: Dict[str, Dict[str, Any]]
+) -> List[Dict[str, Any]]:
+    """Moves ElCinema and Rotana to Cairo time.
+
+    ElCinema shows times in a zone it picks from the visitor's IP, so CI sees other hours
+    than a visitor in Cairo. The broadcasters' own schedules (Shahid, beIN) carry real
+    timestamps, and ElCinema lists the same channels, which gives the difference.
+    ElCinema is left out of a run where the difference cannot be established: a missing
+    day keeps its earlier data, a wrong one misleads every viewer.
+    """
+    owners = [i for i in fresh_items if i.get("source") in OWNER_SOURCES]
+    elcinema = [i for i in fresh_items if i.get("source") == "elcinema_live"]
+    rotana = [i for i in fresh_items if i.get("source") == "rotana"]
+
+    if elcinema:
+        offset = find_offset(elcinema, owners)
+        reports.setdefault("elcinema", {})["clock_offset_minutes"] = offset
+        if offset is None:
+            print(f"❌ ElCinema clock could not be verified; ignoring its {len(elcinema)} broadcasts this run")
+            reports["elcinema"]["status"] = "CLOCK_UNVERIFIED"
+            fresh_items = [i for i in fresh_items if i.get("source") != "elcinema_live"]
+            elcinema = []
+        else:
+            print(f"[*] ElCinema clock is {offset:+d} min from Cairo; corrected")
+            shift(elcinema, -offset)
+
+    if rotana:
+        offset = find_offset(rotana, elcinema)
+        if offset is None:
+            # The Rotana page is in UTC.
+            offset = -int(cairo_now().replace(tzinfo=CAIRO_TZ).utcoffset().total_seconds() // 60)
+        reports.setdefault("rotana", {})["clock_offset_minutes"] = offset
+        print(f"[*] Rotana clock is {offset:+d} min from Cairo; corrected")
+        shift(rotana, -offset)
+    return fresh_items
 
 
 def normalize_schedule_key(item: Dict[str, Any]) -> Tuple[Any, str, str]:
@@ -705,6 +745,7 @@ def main():
 
     # 3. Run collectors
     fresh_items, collector_reports = run_all_collectors()
+    fresh_items = align_collector_clocks(fresh_items, collector_reports)
 
     # 4. Merge and upsert
     merged_schedules, merge_stats = merge_and_upsert_schedules(

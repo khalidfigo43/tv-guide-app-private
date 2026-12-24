@@ -68,6 +68,12 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         private const val CREATE_CATEGORY_OVERRIDES =
             "CREATE TABLE IF NOT EXISTS category_overrides (title TEXT PRIMARY KEY, program_type TEXT NOT NULL, tier INTEGER NOT NULL)"
 
+        // Read-write on purpose: if the app was killed during a sync, SQLite has to roll the
+        // half-written transaction back, and a read-only connection cannot do that.
+        private const val OPEN_FLAGS = SQLiteDatabase.OPEN_READWRITE or SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+
+        private const val CREATE_HIDDEN_SHOWS = "CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)"
+
         /** Past days kept locally; the pipeline keeps the same window. */
         private const val RETENTION_DAYS = 3
 
@@ -80,6 +86,8 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
     }
 
     init {
+        // Screens keep reading the old data while a sync writes the new one.
+        setWriteAheadLoggingEnabled(true)
         copyPreloadedDatabaseIfNeeded()
     }
 
@@ -91,7 +99,7 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
             if (!needsCopy) {
                 // Verify that the existing database actually contains the valid schema, data, and posters
                 try {
-                    SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                    SQLiteDatabase.openDatabase(dbFile.path, null, OPEN_FLAGS).use { db ->
                         val c1 = db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='$TABLE_SHOWS'", null)
                         val hasShows = c1.moveToFirst()
                         c1.close()
@@ -119,6 +127,9 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                             needsCopy = true
                         }
                     }
+                } catch (e: android.database.sqlite.SQLiteDatabaseLockedException) {
+                    // Busy, not broken.
+                    android.util.Log.w("TvGuideDatabase", "Database busy, health check skipped: ${e.message}")
                 } catch (e: Exception) {
                     android.util.Log.w("TvGuideDatabase", "Database health check failed: ${e.message}, will overwrite with preloaded asset.")
                     needsCopy = true
@@ -127,18 +138,24 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
 
             if (needsCopy) {
                 android.util.Log.i("TvGuideDatabase", "Copying preloaded database asset to ${dbFile.path}...")
+                // The user's own choices live in this file too; carry them over.
                 val savedHidden = mutableListOf<String>()
+                val savedCategories = mutableListOf<Triple<String, String, Int>>()
                 if (dbFile.exists()) {
                     try {
-                        SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { oldDb ->
-                            val cur = oldDb.rawQuery("SELECT title FROM hidden_shows", null)
-                            while (cur.moveToNext()) {
-                                val t = cur.getString(0)
-                                if (!t.isNullOrBlank()) savedHidden.add(t)
+                        SQLiteDatabase.openDatabase(dbFile.path, null, OPEN_FLAGS).use { oldDb ->
+                            oldDb.execSQL(CREATE_HIDDEN_SHOWS)
+                            oldDb.execSQL(CREATE_CATEGORY_OVERRIDES)
+                            oldDb.rawQuery("SELECT title FROM hidden_shows", null).use { c ->
+                                while (c.moveToNext()) c.getString(0)?.takeIf { it.isNotBlank() }?.let { savedHidden.add(it) }
                             }
-                            cur.close()
+                            oldDb.rawQuery("SELECT title, program_type, tier FROM category_overrides", null).use { c ->
+                                while (c.moveToNext()) savedCategories.add(Triple(c.getString(0), c.getString(1), c.getInt(2)))
+                            }
                         }
-                    } catch (ignored: Exception) {}
+                    } catch (e: Exception) {
+                        android.util.Log.w("TvGuideDatabase", "Could not read user choices from the old database: ${e.message}")
+                    }
                 }
 
                 dbFile.parentFile?.mkdirs()
@@ -159,16 +176,22 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
                     }
                 }
 
-                if (savedHidden.isNotEmpty()) {
+                if (savedHidden.isNotEmpty() || savedCategories.isNotEmpty()) {
                     try {
-                        SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { newDb ->
-                            newDb.execSQL("CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)")
+                        SQLiteDatabase.openDatabase(dbFile.path, null, OPEN_FLAGS).use { newDb ->
+                            newDb.execSQL(CREATE_HIDDEN_SHOWS)
+                            newDb.execSQL(CREATE_CATEGORY_OVERRIDES)
                             for (title in savedHidden) {
-                                val cv = ContentValues().apply { put("title", title) }
-                                newDb.insertWithOnConflict("hidden_shows", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                                newDb.execSQL("INSERT OR IGNORE INTO hidden_shows (title) VALUES (?)", arrayOf<Any>(title))
                             }
+                            for ((title, type, tier) in savedCategories) {
+                                newDb.execSQL("INSERT OR REPLACE INTO category_overrides (title, program_type, tier) VALUES (?, ?, ?)", arrayOf<Any>(title, type, tier))
+                            }
+                            applyCategoryOverrides(newDb)
                         }
-                    } catch (ignored: Exception) {}
+                    } catch (e: Exception) {
+                        android.util.Log.w("TvGuideDatabase", "Could not restore user choices: ${e.message}")
+                    }
                 }
 
                 android.util.Log.i("TvGuideDatabase", "Preloaded database copied successfully: ${dbFile.length()} bytes")
@@ -263,7 +286,10 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
     override fun onOpen(db: SQLiteDatabase) {
         super.onOpen(db)
         // Added here, not only in onCreate, so existing and bundled databases get it too.
-        if (!db.isReadOnly) db.execSQL("CREATE INDEX IF NOT EXISTS idx_shows_title ON $TABLE_SHOWS(title)")
+        if (!db.isReadOnly) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_shows_title ON $TABLE_SHOWS(title)")
+            db.execSQL(CREATE_HIDDEN_SHOWS)
+        }
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -817,7 +843,6 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
     fun hideShow(title: String): Boolean {
         return try {
             val db = writableDatabase
-            db.execSQL("CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)")
             db.execSQL("INSERT OR REPLACE INTO hidden_shows (title) VALUES (?)", arrayOf(title.trim()))
             true
         } catch (e: Exception) {
@@ -830,7 +855,6 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         val set = mutableSetOf<String>()
         try {
             val db = readableDatabase
-            db.execSQL("CREATE TABLE IF NOT EXISTS hidden_shows (title TEXT PRIMARY KEY)")
             val cursor = db.rawQuery("SELECT title FROM hidden_shows", null)
             while (cursor.moveToNext()) {
                 val t = cursor.getString(0)
