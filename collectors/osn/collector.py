@@ -231,13 +231,9 @@ class OSNCollector:
             listings = ch_entry.get("listings") or []
             for item in listings:
                 prog = item.get("program") or {}
-                title_loc = prog.get("titleLocalized") or {}
-                title = title_loc.get("ar") or title_loc.get("en") or prog.get("title")
+                title, title_en, overview = osn_titles(prog)
                 if not title:
                     continue
-
-                desc_loc = prog.get("descriptionLocalized") or {}
-                overview = desc_loc.get("ar") or desc_loc.get("en") or prog.get("description")
 
                 thumbs = prog.get("thumbnails") or {}
                 portrait = (
@@ -273,7 +269,7 @@ class OSNCollector:
                     "channelName": ch_name,
                     "channelLogo": ch_logo,
                     "title": title,
-                    "title_en": prog.get("title"),
+                    "title_en": title_en,
                     "date": date_str,
                     "startTime": start_time,
                     "endTime": end_time,
@@ -293,6 +289,28 @@ class OSNCollector:
         self.schedules = formatted
         print(f"✓ Formatted {len(self.schedules)} verified official broadcasts from OSN!")
         return self.schedules
+
+
+def osn_titles(prog: Dict[str, Any]) -> tuple:
+    """(Arabic title, English title, overview) of a listing.
+
+    For an episode OSN's title is the episode's own ("الحلقة 23", "Winter Is Here") and the
+    show's name is in a separate field. Viewers look for the show, so that is the title;
+    the episode's name opens the overview.
+    """
+    own = prog.get("titleLocalized") or {}
+    own_title = own.get("ar") or own.get("en") or prog.get("title")
+    desc = prog.get("descriptionLocalized") or {}
+    overview = desc.get("ar") or desc.get("en") or prog.get("description")
+
+    series = prog.get("osnprogram$seriesTitleLocalized") or {}
+    title = series.get("ar") or series.get("en")
+    if not title:
+        return own_title, prog.get("title"), overview
+    title = title.strip()
+    if own_title and own_title.strip() != title:
+        overview = f"{own_title.strip()} - {overview}" if overview else own_title.strip()
+    return title, series.get("en") or prog.get("title"), overview
 
 
 def osn_program_type(prog: Dict[str, Any]) -> Any:

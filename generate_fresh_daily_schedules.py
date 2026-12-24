@@ -488,6 +488,31 @@ def merge_and_upsert_schedules(
 
         merged_map[key] = standard_item
 
+    # Sources list only what is still to come, so an airing already under way (and earlier
+    # ones of that day) would vanish at every sync. Keep the stored ones that started
+    # before the channel's first fresh airing of that day.
+    now_str = cairo_now().strftime("%Y-%m-%d %H:%M")
+    first_fresh_start: Dict[Tuple[Any, str], str] = {}
+    for ch_id, day, start in merged_map:
+        if (ch_id, day) in fresh_channel_dates:
+            first_fresh_start[(ch_id, day)] = min(start, first_fresh_start.get((ch_id, day), start))
+    for s in existing_schedules:
+        key = normalize_schedule_key(s)
+        ch_id, day, start = key
+        if (
+            (ch_id, day) in first_fresh_start
+            and day >= retention_cutoff
+            and start < first_fresh_start[(ch_id, day)]
+            and f"{day} {start}" <= now_str
+            and not is_esports(s.get("channelName"))
+            and not is_deleted(ch_id, s.get("channelName"))
+        ):
+            kept = dict(s)
+            kept["poster"] = title_to_poster.get((kept.get("title") or "").strip())
+            kept["programType"] = channel_type_hint(kept.get("channelName") or "")
+            merged_map[key] = kept
+            stats["retained_started"] = stats.get("retained_started", 0) + 1
+
     result_list = list(merged_map.values())
 
     # Post-processing: Normalize placeholders and merge consecutive identical filler slots
