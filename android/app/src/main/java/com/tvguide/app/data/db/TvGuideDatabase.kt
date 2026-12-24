@@ -823,6 +823,15 @@ class TvGuideDatabase(private val context: Context) : SQLiteOpenHelper(context, 
         }
     }
 
+    /** The programme's name in the other language, if the source gave one. */
+    fun secondTitle(title: String): String? = try {
+        readableDatabase.rawQuery(
+            "SELECT title_en FROM $TABLE_SHOWS WHERE title = ? AND title_en IS NOT NULL AND title_en != '' LIMIT 1", arrayOf(title)
+        ).use { if (it.moveToFirst()) it.getString(0) else null }
+    } catch (e: Exception) {
+        null
+    }
+
     fun updatePosterForTitle(title: String, posterUrl: String) {
         if (title.isBlank() || posterUrl.isBlank()) return
         try {

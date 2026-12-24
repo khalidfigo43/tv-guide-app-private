@@ -125,25 +125,16 @@ object PosterResolver {
         // Generic titles (news, live, ...) would match a random picture: keep the channel logo.
         val queryTitle = searchableTitle(title) ?: return@withContext channelLogo
 
-        // 2. Tier 2: TMDB Arabic Search (ar-SA)
-        val tmdbAr = searchTmdb(queryTitle, "ar-SA")
-        if (!tmdbAr.isNullOrBlank()) {
-            cacheAndPersist(clean, title, tmdbAr)
-            return@withContext tmdbAr
-        }
+        // Broadcasters spell foreign titles in Arabic letters; the other title is the one posters are filed under.
+        val names = listOfNotNull(queryTitle, dbInstance?.secondTitle(title)?.let { searchableTitle(it) }).distinct()
 
-        // 3. Tier 3: TMDB Global Search (en-US / no language filter)
-        val tmdbGlobal = searchTmdb(queryTitle, "en-US")
-        if (!tmdbGlobal.isNullOrBlank()) {
-            cacheAndPersist(clean, title, tmdbGlobal)
-            return@withContext tmdbGlobal
-        }
-
-        // 4. Tier 4: TVMaze API Search (TV Series)
-        val tvmaze = searchTvMaze(queryTitle)
-        if (!tvmaze.isNullOrBlank()) {
-            cacheAndPersist(clean, title, tvmaze)
-            return@withContext tvmaze
+        // 2-4. TMDB in Arabic, TMDB in English, then TVMaze, by each name.
+        for (name in names) {
+            val found = searchTmdb(name, "ar-SA") ?: searchTmdb(name, "en-US") ?: searchTvMaze(name)
+            if (!found.isNullOrBlank()) {
+                cacheAndPersist(clean, title, found)
+                return@withContext found
+            }
         }
 
         // 5. Tier 5: Wikipedia Pageimages API

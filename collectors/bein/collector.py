@@ -14,6 +14,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from bs4 import BeautifulSoup
 
+from collectors.original_titles import add_english_titles
 from collectors.timeutil import CAIRO_TZ
 
 try:
@@ -27,6 +28,7 @@ EPG_URL = (
     "https://www.bein.com/ar/epg-ajax-template/?action=epg_fetch&category=entertainment"
     "&cdate={date}&language=AR&loadindex=0&mins=00&offset=0&postid=25344&serviceidentity=bein.net"
 )
+EPG_URL_ENGLISH = EPG_URL.replace("/ar/", "/en/").replace("language=AR", "language=EN").replace("postid=25344", "postid=25356")
 HEADERS = {"User-Agent": "Mozilla/5.0 (TvGuide schedule sync)"}
 DAYS_AHEAD = 6
 
@@ -144,6 +146,8 @@ def run_collector() -> Dict[str, Any]:
             day_items = parse_day(html)
             if not day_items:
                 break  # past the end of the published schedule
+            # Only names come from the English copy, so losing it is not a failure.
+            add_english_titles(day_items, parse_day(_fetch(EPG_URL_ENGLISH.format(date=day), retries=2) or ""))
             raw.extend(day_items)
 
     schedules = [s for s in dedupe(raw) if s["date"] >= today_str]

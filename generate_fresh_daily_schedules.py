@@ -18,6 +18,7 @@ from typing import Any, Dict, List, Set, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from collectors.align import find_offset, shift
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
+from collectors.original_titles import use_original_titles
 from collectors.timeutil import CAIRO_TZ, cairo_now
 from collectors.titles import clean_titles, is_unnamed
 
@@ -811,6 +812,7 @@ def main():
     fresh_items, collector_reports = run_all_collectors()
     fresh_items = align_collector_clocks(fresh_items, collector_reports)
     report_unnamed(clean_titles(fresh_items), collector_reports)
+    print(f"[*] {use_original_titles(fresh_items)} foreign airings shown under their original title")
 
     # 4. Merge and upsert
     merged_schedules, merge_stats = merge_and_upsert_schedules(

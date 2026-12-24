@@ -70,6 +70,16 @@ class TvGuideDatabaseTest {
     }
 
     @Test
+    fun secondTitle_isStoredAndSearchable() {
+        db.applyFullSnapshot(
+            listOf(airing(1, day(1), "10:00", "11:00", "To The Arctic", "p1").copy(title_en = "تو ذي أركتيك"), airing(1, day(1), "12:00", "13:00", "الفرح", "p2")),
+            null, 200, channels
+        )
+        assertEquals("تو ذي أركتيك", db.secondTitle("To The Arctic"))
+        assertNull(db.secondTitle("الفرح"))
+    }
+
+    @Test
     fun channelSchedule_hasOneRowPerAiring_whenProgramsShareATitle() {
         db.applyFullSnapshot(
             listOf(

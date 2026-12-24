@@ -310,7 +310,8 @@ def osn_titles(prog: Dict[str, Any]) -> tuple:
     title = title.strip()
     if own_title and own_title.strip() != title:
         overview = f"{own_title.strip()} - {overview}" if overview else own_title.strip()
-    return title, series.get("en") or prog.get("title"), overview
+    # Not the listing's own title: that one names the episode.
+    return title, series.get("en"), overview
 
 
 def osn_program_type(prog: Dict[str, Any]) -> Any:

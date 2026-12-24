@@ -13,12 +13,13 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Optional
 
+from collectors.original_titles import add_english_titles
 from collectors.timeutil import CAIRO_TZ
 
 EPG_URL = (
     "https://api2.shahid.net/proxy/v2.1/shahid-epg-api/"
     "?csvChannelIds={ids}&from={start}T00:00:00.000Z&to={end}T23:59:59.999Z"
-    "&country=SA&language=ar&Accept-Language=ar"
+    "&country=SA&language={lang}&Accept-Language={lang}"
 )
 HEADERS = {"User-Agent": "Mozilla/5.0 (TvGuide schedule sync)", "Accept": "application/json"}
 DAYS_AHEAD = 7
@@ -164,9 +165,13 @@ def run_collector() -> Dict[str, Any]:
     raw: List[Dict[str, Any]] = []
     for i in range(0, len(ids), BATCH_SIZE):
         batch = ids[i:i + BATCH_SIZE]
-        payload = _fetch(EPG_URL.format(ids=",".join(batch), start=start, end=end))
+        url = {lang: EPG_URL.format(ids=",".join(batch), start=start, end=end, lang=lang) for lang in ("ar", "en")}
+        payload = _fetch(url["ar"])
         if payload:
-            raw.extend(parse_epg(payload))
+            items = parse_epg(payload)
+            # Only names come from the English copy, so losing it is not a failure.
+            add_english_titles(items, parse_epg(_fetch(url["en"]) or {}))
+            raw.extend(items)
 
     schedules = [s for s in dedupe(raw) if s["date"] >= today_str]
     dates = sorted({s["date"] for s in schedules})
