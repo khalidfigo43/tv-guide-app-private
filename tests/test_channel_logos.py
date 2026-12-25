@@ -11,6 +11,8 @@ sys.path.insert(0, str(ROOT))
 from collectors.channels_catalog import ALL_CHANNELS_CATALOG
 from generate_fresh_daily_schedules import real_poster
 
+# The app caches a picture by its address for good: a changed logo needs a new file name
+# (<channel id>-<first 8 of its sha256>.png), or phones keep showing the old one.
 HOSTED = "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/logos/"
 # State channels that really do share the Egyptian TV logo.
 EGYPTIAN_TV = {21, 22, 23, 86}
