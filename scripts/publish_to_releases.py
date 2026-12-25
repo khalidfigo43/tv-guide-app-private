@@ -67,6 +67,9 @@ def publish():
         channels_src = Path("data/channels.json")
         if channels_src.exists():
             shutil.copy2(channels_src, dest_data_dir / "channels.json")
+        logos_src = Path("data/logos")
+        if logos_src.exists():
+            shutil.copytree(logos_src, dest_data_dir / "logos", dirs_exist_ok=True)
         deltas_src = Path("data/deltas")
         if deltas_src.exists():
             dest_deltas_dir = dest_data_dir / "deltas"

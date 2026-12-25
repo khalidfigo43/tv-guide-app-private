@@ -42,6 +42,9 @@ def real_poster(url: Any) -> Any:
         return None
     if "blank_photos" in low or "channel_logo" in low or "channellogo" in low:
         return None
+    # Also logos a channel no longer uses: stored airings still carry the old address.
+    if "elcinema.com/tvguide/" in low or "/data/logos/" in low:
+        return None
     if u in _CHANNEL_LOGOS:
         return None
     return u
