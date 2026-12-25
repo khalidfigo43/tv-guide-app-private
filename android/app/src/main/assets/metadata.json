@@ -1,8 +1,8 @@
 {
-  "version": 143,
-  "previousVersion": 142,
-  "generatedAt": "2026-12-25 01:17:42",
-  "generatedAtUtc": "2026-12-24T23:17:42Z",
+  "version": 144,
+  "previousVersion": 143,
+  "generatedAt": "2026-12-25 02:24:40",
+  "generatedAtUtc": "2026-12-25T00:24:40Z",
   "timezone": "Africa/Cairo",
   "dateRange": {
     "min": "2026-12-22",
@@ -10,24 +10,24 @@
     "totalDays": 12
   },
   "channelsCount": 140,
-  "broadcastsCount": 29868,
-  "uniqueProgramsCount": 5442,
+  "broadcastsCount": 29958,
+  "uniqueProgramsCount": 5449,
   "delta": {
-    "availableFrom": 142,
-    "filename": "delta_142_to_143.json",
-    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_142_to_143.json",
-    "addedCount": 124,
-    "updatedCount": 12261,
-    "deletedCount": 14
+    "availableFrom": 143,
+    "filename": "delta_143_to_144.json",
+    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_143_to_144.json",
+    "addedCount": 113,
+    "updatedCount": 141,
+    "deletedCount": 23
   },
   "mergeStats": {
-    "existing_input": 29758,
-    "fresh_input": 31012,
-    "updated": 77,
-    "inserted": 24664,
-    "retained_future": 8189,
+    "existing_input": 29868,
+    "fresh_input": 31103,
+    "updated": 78,
+    "inserted": 24711,
+    "retained_future": 8181,
     "pruned_past": 0,
-    "retained_started": 11
+    "retained_started": 56
   },
   "collectors": {
     "rotana": {
@@ -36,8 +36,8 @@
       "channels_attempted": 8,
       "channels_succeeded": 7,
       "broadcasts_count": 939,
-      "min_date": "2026-12-24",
-      "max_date": "2027-01-01",
+      "min_date": "2026-12-23",
+      "max_date": "2026-12-31",
       "clock_offset_minutes": -120,
       "unnamed_count": 3
     },
@@ -56,11 +56,11 @@
       "status": "PARTIAL_DATA",
       "channels_attempted": 93,
       "channels_succeeded": 86,
-      "broadcasts_count": 4820,
+      "broadcasts_count": 4911,
       "min_date": "2026-12-24",
       "max_date": "2026-12-31",
       "clock_offset_minutes": -420,
-      "unnamed_count": 761
+      "unnamed_count": 758
     },
     "shahid": {
       "status": "SUCCESS_WITH_FUTURE",
