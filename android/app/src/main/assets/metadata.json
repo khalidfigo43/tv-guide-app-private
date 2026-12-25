@@ -1,8 +1,8 @@
 {
-  "version": 144,
-  "previousVersion": 143,
-  "generatedAt": "2026-12-25 02:24:40",
-  "generatedAtUtc": "2026-12-25T00:24:40Z",
+  "version": 145,
+  "previousVersion": 144,
+  "generatedAt": "2026-12-25 02:27:17",
+  "generatedAtUtc": "2026-12-25T00:27:17Z",
   "timezone": "Africa/Cairo",
   "dateRange": {
     "min": "2026-12-22",
@@ -10,21 +10,21 @@
     "totalDays": 12
   },
   "channelsCount": 140,
-  "broadcastsCount": 29958,
-  "uniqueProgramsCount": 5449,
+  "broadcastsCount": 29956,
+  "uniqueProgramsCount": 5452,
   "delta": {
-    "availableFrom": 143,
-    "filename": "delta_143_to_144.json",
-    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_143_to_144.json",
-    "addedCount": 113,
-    "updatedCount": 141,
-    "deletedCount": 23
+    "availableFrom": 144,
+    "filename": "delta_144_to_145.json",
+    "url": "https://raw.githubusercontent.com/khalidfigo43/tv-guide-releases/main/data/deltas/delta_144_to_145.json",
+    "addedCount": 163,
+    "updatedCount": 2176,
+    "deletedCount": 165
   },
   "mergeStats": {
-    "existing_input": 29868,
-    "fresh_input": 31103,
+    "existing_input": 29958,
+    "fresh_input": 31136,
     "updated": 78,
-    "inserted": 24711,
+    "inserted": 24715,
     "retained_future": 8181,
     "pruned_past": 0,
     "retained_started": 56
@@ -66,7 +66,7 @@
       "status": "SUCCESS_WITH_FUTURE",
       "channels_attempted": 24,
       "channels_succeeded": 20,
-      "broadcasts_count": 4093,
+      "broadcasts_count": 4126,
       "min_date": "2026-12-25",
       "max_date": "2027-01-01",
       "name": "Shahid",
